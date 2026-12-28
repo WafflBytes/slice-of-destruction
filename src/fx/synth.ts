@@ -157,3 +157,29 @@ export function bank(): Bank {
   };
   const out: Bank = { small, big, on, off, squeal, asphalt, grass, rubble, wind, scrape, rattle, roomTone, collapse, creak, boom, thud, crash, voice, mando, bass, reed: rd, twang, brush, tap, tamb, static: stat, irOut, irRoom, ui, ms: 0 }; out.ms = performance.now() - t0; return cache = out;
 }
+
+/* ---------- the same band after a trip to the amplifier shop ---------- */
+export interface Metal { chug: Map<number, Buf>[]; chord: Map<number, Buf>[]; lead: Map<number, Buf>; bass: Map<number, Buf>; kick: Buf; snare: Buf; hat: Buf; crash: Buf }
+/** Valve head and a closed cabinet: tight low end in, two clipping stages, a scooped speaker out. */
+const amp = (b: Buf, gain: number, scoop: number, top: number): Buf => { biquad(b, 'hp', 110, 0.7); biquad(b, 'pk', 900, 0.8, 5); biquad(b, 'lp', 4200, 0.7); normalise(b, 1); drive(b, gain); biquad(b, 'hp', 70, 0.7); drive(b, 1.8); biquad(b, 'pk', 520, 0.9, scoop); biquad(b, 'pk', 2500, 1.1, 5); biquad(b, 'pk', 115, 1, 3); biquad(b, 'lp', top, 0.8, 0, 2); return b; };
+/** How far a plucked string landed from its pitch, as a playback rate that puts it right. */
+const tuning = (b: Buf, f: number): number => { let best = -Infinity, at = 1; for (let k = 0.98; k < 1.02; k += 0.0005) { const l = SR / f * k * 16, n = Math.floor(l), q = l - n; let s = 0; for (let i = 2000; i < 6000; i++) s += b[i] * (b[i + n] * (1 - q) + b[i + n + 1] * q); if (s > best) { best = s; at = k; } } return at; };
+let metalCache: Metal | null = null;
+/** Built only when a tank is handed out. */
+export function metal(): Metal {
+  if (metalCache) return metalCache; const r = new Rng(666);
+  const five = (m: number, sec: number, bright: number) => { const b = make(sec); [0, 7, 12].forEach((s, i) => mixIn(b, pluck(midi(m + s) * r.range(0.9985, 1.0015), sec * 1.6, bright, r, false), i * 0.0015, [1, 0.8, 0.55][i])); return b; };
+  const chug = [0, 1].map(() => new Map<number, Buf>()), chord = [0, 1].map(() => new Map<number, Buf>()), lead = new Map<number, Buf>(), bass = new Map<number, Buf>();
+  for (let m = 37; m <= 46; m += 3) for (const take of [0, 1]) { // two takes, one for each side
+    const c = five(m, 0.3, 0.45); for (let i = 0; i < c.length; i++) c[i] *= Math.exp(-i / SR * 13); amp(c, 14, -4, 4600); for (let i = 0; i < c.length; i++) c[i] *= Math.exp(-i / SR * 7); chug[take].set(m, normalise(fade(c, 0.06), 0.85)); chord[take].set(m, normalise(fade(amp(five(m, 2, 0.6), 30, -3, 5200), 0.3), 0.8));
+  }
+  for (let m = 60; m <= 87; m += 3) { // singing lead: vibrato grows in once the note has settled
+    const src = pluck(midi(m), 1.6, 0.6, r, false), b = make(1.25), tune = tuning(src, midi(m)); let p = 0; for (let i = 0; i < b.length; i++) { const k = p | 0, f = p - k; b[i] = (src[k] ?? 0) * (1 - f) + (src[k + 1] ?? 0) * f; const t = i / SR; p += tune + 0.009 * Math.sin(TAU * 5.8 * t) * clamp((t - 0.16) / 0.2, 0, 1); } amp(b, 38, 2, 5600); lead.set(m, normalise(fade(b, 0.2), 0.8));
+  }
+  for (let m = 28; m <= 40; m += 4) { const b = pluck(midi(m), 0.9, 0.5, r, false), d = b.slice(); biquad(d, 'hp', 300, 0.7); drive(d, 9); biquad(d, 'lp', 2600, 0.8); for (let i = 0; i < b.length; i++) b[i] = Math.tanh(b[i] * 2 + Math.sin(TAU * midi(m) * i / SR) * Math.exp(-i / SR * 3)) * 0.8 + d[i] * 0.3; bass.set(m, normalise(fade(b, 0.08), 0.85)); }
+  const kick = make(0.28); { let p = 0; for (let i = 0; i < kick.length; i++) { const t = i / SR; p += (52 + 150 * Math.exp(-t * 55)) / SR; kick[i] = Math.sin(TAU * p) * Math.exp(-t * 17); } burst(kick, r, 0, 0.004, 3600, 0.9, 0.9); drive(kick, 1.6); normalise(fade(kick), 0.95); }
+  const snare = make(0.42); ring(snare, 0, 196, 0.06, 1); ring(snare, 0, 331, 0.04, 0.6); burst(snare, r, 0, 0.055, 2400, 0.5, 0.9); burst(snare, r, 0, 0.085, 5200, 0.7, 0.5, 'hp'); drive(snare, 1.7); normalise(fade(snare, 0.1), 0.95);
+  const hat = make(0.16); burst(hat, r, 0, 0.028, 7000, 0.8, 1, 'hp'); normalise(fade(hat), 0.7);
+  const crash = make(1.9); burst(crash, r, 0, 0.36, 4200, 0.6, 1, 'hp'); for (let i = 0; i < 16; i++) ring(crash, 0, r.range(2300, 9500), r.range(0.15, 0.5), 0.09, r.next()); normalise(fade(crash, 0.4), 0.8);
+  return metalCache = { chug, chord, lead, bass, kick, snare, hat, crash };
+}

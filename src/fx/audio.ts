@@ -8,9 +8,9 @@
  */
 import type { SoundKind } from '../core/materials.ts';
 import { clamp, Rng } from '../core/math.ts';
-import { bank, KINDS, midi, RPMS, SR, type Bank, type Buf, type VoiceKind } from './synth.ts';
+import { bank, KINDS, metal, midi, RPMS, SR, type Bank, type Buf, type Metal, type VoiceKind } from './synth.ts';
 
-const MAX_VOICES = 32;
+const MAX_VOICES = 32, STACK = 0.5;
 const ok = (v: number, d = 0) => (Number.isFinite(v) ? v : d);
 /** Volume slider to gain. */
 const curve = (v: number) => v ** 1.5;
@@ -23,8 +23,10 @@ interface Play { x?: number; y?: number; z?: number; rate?: number; delay?: numb
 const buffers = new WeakMap<Buf, AudioBuffer>();
 const toBuffer = (b: Buf): AudioBuffer => { let a = buffers.get(b); if (!a) { a = new AudioBuffer({ length: b.length, sampleRate: SR, numberOfChannels: 1 }); a.copyToChannel(b, 0); buffers.set(b, a); } return a; };
 
+/** Where the metal line-up plugs in: two guitars left and right, the lead with its echo, everything else in the middle. */
+interface Stacks { mid: AudioNode; left: AudioNode; right: AudioNode; lead: AudioNode }
 interface Graph {
-  ctx: BaseAudioContext; master: GainNode; world: GainNode; slow: BiquadFilterNode; sfx: GainNode; ui: GainNode; music: GainNode; radioIn: GainNode; radioLp: BiquadFilterNode; radioLv: GainNode;
+  ctx: BaseAudioContext; master: GainNode; world: GainNode; slow: BiquadFilterNode; sfx: GainNode; ui: GainNode; music: GainNode; radioIn: GainNode; radioLp: BiquadFilterNode; radioLv: GainNode; stacks: Stacks; stackLp: BiquadFilterNode;
   engBus: GainNode; cabin: BiquadFilterNode; engLp: BiquadFilterNode; dip: GainNode; engRoom: GainNode; room: GainNode; street: GainNode; roomOut: GainNode; streetOut: GainNode;
   on: Loop[]; off: Loop[]; squeal: Loop; asphalt: Loop; grass: Loop; rubble: Loop; wind: Loop; scrape: Loop; rattle: Loop; roomTone: Loop; horn: GainNode; truck: { g: GainNode; tones: { o: OscillatorNode; f: number }[]; from: number };
 }
@@ -35,7 +37,7 @@ export class GameAudio {
   private vol = { master: 0.8, music: 0.5, sfx: 0.9 }; private ear = { x: 0, y: 0, z: 0, fx: 0, fz: 1 };
   private voices: Voice[] = []; private agg = new Map<SoundKind, Agg>(); private hits: Hit[] = []; private queued = false; private lastBreak = new Map<SoundKind, { t: number; l: number }>(); private cool = new Map<string, number>();
   private scale = 1; private held = false; private rpm = 0; private dipUntil = 0; private shiftT = -1; private missUntil = 0; private inside = 0; private surf = '';
-  private radioWant = false; private band: Band | null = null; private timer = 0;
+  private metal: Metal | null = null; private radioWant = false; private band: Band | null = null; private timer = 0;
 
   /** Pass a context only for offline rendering (the self-test does). */
   constructor(ctx?: BaseAudioContext) { this.b = bank(); if (ctx) this.build(ctx); }
@@ -69,7 +71,9 @@ export class GameAudio {
     const ar = new Float32Array(32), ai = new Float32Array(32); for (let i = 1; i < 32; i++) ai[i] = (i % 2 ? 1 : 0.8) / i ** 0.8; const tw = ctx.createPeriodicWave(ar, ai); const tones = [[87.3, 0.2], [116.5, 0.24], [117.3, 0.16], [146.8, 0.22], [174.6, 0.2], [175.7, 0.13], [233.1, 0.13]].map(([f, v]) => { const o = ctx.createOscillator(); o.setPeriodicWave(tw); o.frequency.value = f; o.connect(gain(v, ts)); o.start(); return { o, f }; });
     // radio: dashboard speaker with a torn-ish paper cone
     const radioLv = gain(0, music), rs = ctx.createWaveShaper(), rc = new Float32Array(1025); for (let i = 0; i < 1025; i++) { const x = i / 512 - 1; rc[i] = Math.tanh(1.8 * x + 0.12) - Math.tanh(0.12); } rs.curve = rc; const radioLp = filt('lowpass', 4300, 0.8, radioLv); rs.connect(radioLp); const rp = filt('peaking', 1350, 0.9, rs, 5), rh = filt('highpass', 230, 0.8, rp), radioIn = gain(0.62, rh);
-    this.g = { ctx, master, world, slow, sfx, ui, music, radioIn, radioLp, radioLv, engBus, cabin, engLp, dip, engRoom, room, street, roomOut, streetOut, horn, truck: { g: tg, tones, from: 0 },
+    // the metal version does not fit through a dashboard speaker: it gets its own full-range stack
+    const stackLp = filt('lowpass', 12000, 0.6, radioLv), mid = gain(STACK, filt('highpass', 38, 0.7, stackLp)), pan = (p: number) => { const n = ctx.createStereoPanner(); n.pan.value = p; n.connect(mid); return n; }, lead = gain(1, mid), echo = ctx.createDelay(1), back = gain(0.24, echo); echo.delayTime.value = 0.29; lead.connect(echo); echo.connect(back); echo.connect(gain(0.2, mid));
+    this.g = { stacks: { mid, left: pan(-0.75), right: pan(0.75), lead }, stackLp, ctx, master, world, slow, sfx, ui, music, radioIn, radioLp, radioLv, engBus, cabin, engLp, dip, engRoom, room, street, roomOut, streetOut, horn, truck: { g: tg, tones, from: 0 },
       on: this.b.on.map(x => loop(x, engLow)), off: this.b.off.map(x => loop(x, engLow)), squeal: loop(this.b.squeal, engBus), asphalt: loop(this.b.asphalt, engBus), grass: loop(this.b.grass, engBus), rubble: loop(this.b.rubble, engBus), wind: loop(this.b.wind, world), scrape: loop(this.b.scrape, engBus), rattle: loop(this.b.rattle, engBus), roomTone: loop(this.b.roomTone, world) };
     if (this.radioWant) { this.radioWant = false; this.radio(true); } if (this.held) this.suspend(true); this.setTimeScale(this.scale);
   }
@@ -173,14 +177,18 @@ export class GameAudio {
 
   /* ---------- global ---------- */
   private get warp(): number { return 0.42 + 0.58 * this.scale; }
-  setTimeScale(s: number): void { s = clamp(ok(s, 1), 0.05, 1); const ch = s !== this.scale; this.scale = s; const g = this.g; if (!g || !ch && s === 1) return; if (!ch) return; this.to(g.slow.frequency, s > 0.97 ? 19000 : 900 + 6500 * s, 0.09); for (const v of this.voices) this.to(v.src.playbackRate, v.rate * this.warp, 0.07); for (const l of [g.squeal, g.scrape, g.rubble, g.grass, g.wind]) this.to(l.src.playbackRate, this.warp, 0.07); if (this.band) this.band.warp = 0.7 + 0.3 * s; if (this.radioWant) this.to(g.radioLp.frequency, 1100 + 3200 * s, 0.1); }
+  setTimeScale(s: number): void { s = clamp(ok(s, 1), 0.05, 1); const ch = s !== this.scale; this.scale = s; const g = this.g; if (!g || !ch && s === 1) return; if (!ch) return; this.to(g.slow.frequency, s > 0.97 ? 19000 : 900 + 6500 * s, 0.09); for (const v of this.voices) this.to(v.src.playbackRate, v.rate * this.warp, 0.07); for (const l of [g.squeal, g.scrape, g.rubble, g.grass, g.wind]) this.to(l.src.playbackRate, this.warp, 0.07); if (this.band) this.band.warp = 0.7 + 0.3 * s; if (this.radioWant) { this.to(g.radioLp.frequency, 1100 + 3200 * s, 0.1); this.to(g.stackLp.frequency, 2000 + 10000 * s, 0.1); } }
   /** Pause: the world goes quiet, menu sounds still work and the radio carries on next door. */
-  suspend(on: boolean): void { this.held = on; const g = this.g; if (!g) return; this.agg.clear(); this.hits.length = 0; this.to(g.world.gain, on ? 0 : 1, on ? 0.03 : 0.06); if (on) this.horn(false); this.to(g.radioLv.gain, this.radioWant ? (on ? 0.3 : 1) : 0, 0.1); this.to(g.radioLp.frequency, on ? 1200 : 4300, 0.1); }
+  suspend(on: boolean): void { this.held = on; const g = this.g; if (!g) return; this.agg.clear(); this.hits.length = 0; this.to(g.world.gain, on ? 0 : 1, on ? 0.03 : 0.06); if (on) this.horn(false); this.to(g.radioLv.gain, this.radioWant ? (on ? 0.3 : 1) : 0, 0.1); this.to(g.radioLp.frequency, on ? 1200 : 4300, 0.1); this.to(g.stackLp.frequency, on ? 700 : 12000, 0.1); }
   radio(on: boolean): void {
     if (on === this.radioWant) return; this.radioWant = on; const g = this.g; if (!g) return; const t = this.now; this.play(this.b.static, 0.4, { bus: g.radioIn, prio: 2 }); g.radioLv.gain.cancelScheduledValues(t);
-    if (on) { g.radioLv.gain.setTargetAtTime(this.held ? 0.3 : 1, t, 0.02); this.band ??= new Band(g.ctx, g.radioIn, this.b, Math.floor(performance.now()) % 997); this.band.next = Math.max(this.band.next, t + 0.45); if (this.live) { clearInterval(this.timer); this.timer = window.setInterval(() => this.band?.pump(this.now + 0.7, this.now), 140); } }
+    if (on) { g.radioLv.gain.setTargetAtTime(this.held ? 0.3 : 1, t, 0.02); this.band ??= new Band(g.ctx, g.radioIn, g.stacks, this.b, Math.floor(performance.now()) % 997); if (this.metal) this.band.heavy(this.metal, 0); this.band.next = Math.max(this.band.next, t + 0.45); if (this.live) { clearInterval(this.timer); this.timer = window.setInterval(() => this.band?.pump(this.now + 0.7, this.now), 140); } }
     else { g.radioLv.gain.setTargetAtTime(0, t + 0.12, 0.05); clearInterval(this.timer); this.band?.stop(); }
   }
+  /** Tune the metal instruments ahead of time, so that the switch itself costs nothing. */
+  tuneUp(): void { metal(); }
+  /** From the next beat on the band plays the very same tune as metal, and stays that way. */
+  heavy(): void { if (this.metal) return; this.metal = metal(); this.band?.heavy(this.metal, this.radioWant ? this.now : 0); }
   /** Offline rendering has no timers: schedule the radio up to a time by hand. */
   prerollRadio(until: number): void { this.band?.pump(until, 0); }
 }
@@ -190,9 +198,12 @@ type Chord = { root: number; t: number[] };
 const MINOR = [0, 2, 3, 5, 7, 8, 10], CH: Record<string, Chord> = { i: { root: 0, t: [0, 3, 7] }, iv: { root: 5, t: [5, 8, 0] }, V: { root: 7, t: [7, 11, 2] }, III: { root: 3, t: [3, 7, 10] }, VII: { root: 10, t: [10, 2, 5] }, VI: { root: 8, t: [8, 0, 3] } };
 const PROG = { tarA: ['i i V i iv i V i', 'i V V i i iv V i', 'i iv i V i iv V i'], tarB: ['III VII III III iv i V i', 'III III VII III VI III V i', 'VI VII III III iv i V V'], surfA: ['i i VI VI iv V i i', 'i VII VI V i VII V i', 'i i iv i VI V i V'], surfB: ['iv iv i i VI VI V V', 'VI VII i i VI VII V V'] };
 interface Note { s: number; d: number; m: number; v: number }
+interface Plan { surf: boolean; key: number; step: number; form: ('A' | 'B' | 'V')[]; ch: { A: Chord[]; B: Chord[] }; mel: { A: Note[][]; B: Note[][] } }
+/** One bar as it was handed to the speakers. */
+interface Bar { P: Plan; bar: number; t0: number; st: number }
 class Band {
-  next = 0; warp = 1; private song = 0; private bar = 0; private r: Rng; private live = new Set<AudioBufferSourceNode>(); private plan!: { surf: boolean; key: number; step: number; form: ('A' | 'B' | 'V')[]; ch: { A: Chord[]; B: Chord[] }; mel: { A: Note[][]; B: Note[][] } };
-  constructor(private ctx: BaseAudioContext, private out: AudioNode, private b: Bank, seed: number) { this.r = new Rng(seed + 3); this.compose(); }
+  next = 0; warp = 1; private song = 0; private bar = 0; private r: Rng; private live = new Map<AudioBufferSourceNode, { g: GainNode; t: number }>(); private plan!: Plan; private metal: Metal | null = null; private past: Bar[] = [];
+  constructor(private ctx: BaseAudioContext, private out: AudioNode, private stacks: Stacks, private b: Bank, seed: number) { this.r = new Rng(seed + 3); this.compose(); }
   private compose() {
     const r = this.r, surf = this.song++ % 3 === 2, key = r.pick([57, 59, 62, 64, 55]); const pick = (a: string[]) => r.pick(a).split(' ').map(x => CH[x]); const A = pick(surf ? PROG.surfA : PROG.tarA), B = pick(surf ? PROG.surfB : PROG.tarB);
     this.plan = { surf, key, step: surf ? 60 / r.range(148, 162) / 2 : 60 / r.range(122, 134) / 3, form: r.pick([['V', 'A', 'A', 'B', 'A', 'V'], ['A', 'A', 'B', 'B', 'A'], ['V', 'A', 'B', 'A', 'A']] as ('A' | 'B' | 'V')[][]), ch: { A, B }, mel: { A: this.tune(A, surf, 0), B: this.tune(B, surf, 3) } }; this.bar = 0;
@@ -205,16 +216,25 @@ class Band {
     return ch.map((c, bi) => { const out: Note[] = []; const cad = bi === ch.length - 1, R = cad ? (surf ? [2, 0, 2, 0, 4, 0, 0, 0] : [1, 1, 1, 3, 0, 0]) : rh[bi % 2], S = shape[bi % 2]; if (bi % 4 === 0) deg = 7 + lift + (bi ? -1 : 0);
       for (let s = 0; s < n; s++) { if (!R[s]) continue; const strong = s % (surf ? 4 : 3) === 0; if (strong) deg = snap(deg, c); if (cad && s >= (surf ? 4 : 3)) deg = 7; let m = at(deg); if (c.t.includes(11) && ((m % 12) + 12) % 12 === 10) m += 1; out.push({ s, d: R[s], m, v: strong ? 1 : 0.7 }); deg += S[s]; if (deg > 12 + lift) deg -= 3; if (deg < 4) deg += 3; } return out; });
   }
-  private hit(buf: Buf, t: number, v: number, rate = 1, dur = 0) {
-    const c = this.ctx, s = c.createBufferSource(), g = c.createGain(); s.buffer = toBuffer(buf); s.playbackRate.value = rate * this.warp; g.gain.setValueAtTime(v, t); if (dur) g.gain.setTargetAtTime(0, t + dur, 0.03); s.connect(g); g.connect(this.out); s.start(t); if (dur) s.stop(t + dur + 0.2); this.live.add(s); s.onended = () => { s.disconnect(); g.disconnect(); this.live.delete(s); };
+  private hit(buf: Buf, t: number, v: number, rate = 1, dur = 0, to = this.out) {
+    const c = this.ctx, s = c.createBufferSource(), g = c.createGain(); s.buffer = toBuffer(buf); s.playbackRate.value = rate * this.warp; g.gain.setValueAtTime(v, t); if (dur) g.gain.setTargetAtTime(0, t + dur, 0.03); s.connect(g); g.connect(to); s.start(t); if (dur) s.stop(t + dur + 0.2); this.live.set(s, { g, t }); s.onended = () => { s.disconnect(); g.disconnect(); this.live.delete(s); };
   }
-  private tone(set: Map<number, Buf>, m: number, t: number, v: number, dur = 0) { let k = 0, d = 99; for (const q of set.keys()) if (Math.abs(q - m) < d) { d = Math.abs(q - m); k = q; } this.hit(set.get(k)!, t, v, midi(m) / midi(k), dur); }
-  stop() { for (const s of this.live) try { s.stop(this.ctx.currentTime + 0.25); } catch { /* not started */ } }
+  private tone(set: Map<number, Buf>, m: number, t: number, v: number, dur = 0, to = this.out) { let k = 0, d = 99; for (const q of set.keys()) if (Math.abs(q - m) < d) { d = Math.abs(q - m); k = q; } this.hit(set.get(k)!, t, v, midi(m) / midi(k), dur, to); }
+  stop() { this.past.length = 0; for (const s of this.live.keys()) try { s.stop(this.ctx.currentTime + 0.25); } catch { /* not started */ } }
+  /** Hand the tune over on the next strong beat: what the old line-up has already queued from there on is taken back and played again on the new instruments. */
+  heavy(kit: Metal, now: number) {
+    this.metal = kit; const on = this.past.filter(b => b.t0 + b.st * (b.P.surf ? 8 : 6) > now + 0.05); if (!now || !on.length) return;
+    let at = on[on.length - 1].t0 + on[on.length - 1].st * (on[on.length - 1].P.surf ? 8 : 6), from = on[0]; find: for (const b of on) for (let s = 0; s < (b.P.surf ? 8 : 6); s += b.P.surf ? 2 : 3) if (b.t0 + s * b.st > now + 0.05) { at = b.t0 + s * b.st; from = b; break find; }
+    for (const [s, n] of this.live) if (n.t > at - 0.02) try { s.stop(now); } catch { /* not started */ } else n.g.gain.setTargetAtTime(0, at - 0.01, 0.02);
+    for (let t = at - from.st / 2, k = 0; t > now + 0.03 && k < 6; t -= from.st / 2, k++) this.hit(kit.snare, t, 0.75 - k * 0.09, 1 - k * 0.04, 0, this.stacks.mid); // a fill up to the beat
+    for (const b of on) this.thrash(b, kit, at - 0.002); this.hit(kit.crash, at, 0.6, 1, 0, this.stacks.mid);
+  }
   pump(until: number, now: number) { if (this.next < now) this.next = now + 0.05; let guard = 0; while (this.next < until && guard++ < 200) this.play(); }
   private play() {
     const P = this.plan, sec = Math.floor(this.bar / 8), part = P.form[sec], i = this.bar % 8; if (!part) { this.next += P.step * 6; this.compose(); return; }
     const c = part === 'B' ? P.ch.B[i] : P.ch.A[i], mel = part === 'V' ? null : P.mel[part][i], st = P.step / this.warp, n = P.surf ? 8 : 6, r = this.r, t0 = this.next, T = (s: number) => t0 + s * st + r.range(0, 0.006), b = this.b, last = sec === P.form.length - 1 && i === 7, second = sec > 0 && P.form[sec - 1] === part;
     const low = (s: number) => { let m = P.key - 24 + s; while (m > 52) m -= 12; while (m < 36) m += 12; return m; }, near = (s: number, lo: number) => { let m = P.key + s; while (m >= lo + 12) m -= 12; while (m < lo) m += 12; return m; };
+    this.past.push({ P, bar: this.bar, t0, st }); if (this.past.length > 5) this.past.shift(); if (this.metal) { this.thrash(this.past[this.past.length - 1], this.metal, 0); this.next += st * n; this.bar++; return; }
     if (last) { this.tone(b.bass, low(0), t0, 0.6); for (const x of CH.i.t) { this.tone(b.reed, near(x, 57), t0, 0.16, st * 2.5); this.tone(b.mando, near(x, 67), t0 + 0.02, 0.3); } this.hit(b.tamb, t0, 0.4); this.next += st * n; this.bar++; return; }
     if (!P.surf) { // tarantella: oom-pah-pah twice a bar, tambourine shakes, bellows on the off-beats
       this.tone(b.bass, low(c.root), T(0), 0.62); this.tone(b.bass, low(c.root + 7), T(3), 0.5); for (const s of [1, 2, 4, 5]) for (const x of c.t) this.tone(b.reed, near(x, 57), T(s), 0.052, st * 0.62); for (let s = 0; s < 6; s++) this.hit(b.tamb, T(s), s % 3 === 0 ? 0.2 : 0.09); this.hit(b.tap, T(0), 0.3); this.hit(b.brush, T(3), 0.22);
@@ -225,6 +245,23 @@ class Band {
       for (const q of mel ?? []) { const m = P.key + q.m; this.tone(b.twang, m, T(q.s), 0.46 * q.v, q.d * st + 0.18); if (second) this.tone(b.mando, m + 12, T(q.s), 0.16 * q.v); } if (!mel) for (let s = 0; s < 8; s++) this.tone(b.twang, near(c.t[[0, 1, 2, 1, 0, 2, 1, 2][s]], 55), T(s), 0.26, st + 0.1);
     }
     this.next += st * n; this.bar++;
+  }
+  /** The same bar for two rhythm guitars, bass, double kick and a lead that carries the melody. Nothing before `from` is played. */
+  private thrash({ P, bar, t0, st }: Bar, k: Metal, from: number) {
+    const sec = Math.floor(bar / 8), part = P.form[sec], i = bar % 8, c = part === 'B' ? P.ch.B[i] : P.ch.A[i], mel = part === 'V' ? null : P.mel[part][i], n = P.surf ? 8 : 6, beat = P.surf ? 4 : 3, last = sec === P.form.length - 1 && i === 7, second = sec > 0 && P.form[sec - 1] === part, o = this.stacks;
+    const fit = (s: number, lo: number) => { let m = P.key + s; while (m >= lo + 12) m -= 12; while (m < lo) m += 12; return m; }, root = fit(c.root, 36), deep = fit(c.root, 28);
+    const hit = (b: Buf, s: number, v: number, rate = 1) => { const t = t0 + s * st; if (t >= from) this.hit(b, t, v, rate, 0, o.mid); }, tone = (set: Map<number, Buf>, m: number, s: number, v: number, d: number, to: AudioNode) => { const t = t0 + s * st; if (t >= from) this.tone(set, m, t, v, d, to); };
+    const chord = (s: number, d: number, v = 0.62) => { tone(k.chord[0], root, s, v, d * st, o.left); tone(k.chord[1], root, s + 0.03, v, d * st, o.right); }, chug = (s: number, v = 0.74) => { tone(k.chug[0], root, s, v, 0, o.left); tone(k.chug[1], root, s + 0.03, v, 0, o.right); };
+    const sing = (m: number, s: number, d: number, v: number) => tone(k.lead, m, s, v, d * st * 0.94, o.lead);
+    if (last) { chord(0, n, 0.72); tone(k.bass, deep, 0, 0.6, st * n, o.mid); hit(k.kick, 0, 0.8); hit(k.snare, 0, 0.6); hit(k.crash, 0, 0.55); sing(P.key + 12, 0, n * 0.8, 0.3); return; }
+    if (i % 4 === 0) hit(k.crash, 0, i ? 0.3 : 0.5); const open = part === 'B', roll = open || second;
+    if (open) { chord(0, beat); chord(beat, n - beat, 0.56); } else for (let b = 0; b < n; b += beat) { chord(b, 0.95, 0.64); for (let s = 1; s < beat; s++) { chug(b + s); if (P.surf && s !== 2) chug(b + s + 0.5, 0.56); } }
+    for (let s = 0; s < n; s++) { tone(k.bass, deep, s, s % beat ? 0.25 : 0.34, st * 0.95, o.mid); hit(k.hat, s, s % beat ? 0.1 : 0.2); }
+    if (P.surf) { for (const s of [2, 6]) hit(k.snare, s, 0.62); for (const s of roll ? [0, 0.5, 1, 1.5, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6.5, 7, 7.5] : [0, 1, 1.5, 3, 4, 5, 5.5, 7]) hit(k.kick, s, s % 4 ? 0.48 : 0.7); }
+    else { hit(k.snare, 3, 0.65); for (const s of roll ? [0, 0.5, 1, 1.5, 2, 2.5, 3.5, 4, 4.5, 5, 5.5] : [0, 1, 2, 4, 5]) hit(k.kick, s, s ? 0.48 : 0.7); }
+    if (i === 7) for (let s = n - 2; s < n; s += 0.5) hit(k.snare, s, 0.4 + (s - n + 2) * 0.1, 0.94);
+    for (const q of mel ?? []) { const m = P.key + q.m; sing(m, q.s, q.d, 0.36 + 0.06 * q.v); if (second) { const d = MINOR.indexOf((((q.m === 11 ? 10 : q.m) % 12) + 12) % 12); sing(m + (d < 0 ? 3 : (MINOR[(d + 2) % 7] - MINOR[d] + 12) % 12), q.s, q.d, 0.2); } } // the repeat is played as twin guitars, a third apart
+    if (!mel) for (let s = 0; s < n; s++) sing(P.surf ? fit(c.t[[0, 1, 2, 1, 0, 2, 1, 2][s]], 60) : fit(c.t[[0, 1, 2, 0, 2, 1][s]], 69), s, 1, 0.3);
   }
 }
 export { KINDS };

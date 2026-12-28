@@ -112,7 +112,7 @@ export class Game {
   }
   private get body(): THREE.Group { return this.tank ? this.armour.group : this.model.group; }
   start(mode: Mode) {
-    if (this.started) return; this.started = true; this.mode = mode; if (mode === 'rampage') this.arm(); this.playing = true; this.paused = false; this.input.capture = true; this.input.sync(); this.env.cut(); this.timeLeft = mode === 'shift' ? 150 : 0; this.audio.resume(); this.audio.radio(this.radio); this.hud.screen('play'); if (!this.tank) this.orders.reload(0); this.camYaw = PIZZERIA.spawn.yaw; this.audio.ui('ticket');
+    if (this.started) return; this.started = true; this.mode = mode; if (mode === 'rampage') { this.arm(); this.audio.tuneUp(); } this.playing = true; this.paused = false; this.input.capture = true; this.input.sync(); this.env.cut(); this.timeLeft = mode === 'shift' ? 150 : 0; this.audio.resume(); this.audio.radio(this.radio); this.hud.screen('play'); if (!this.tank) this.orders.reload(0); this.camYaw = PIZZERIA.spawn.yaw; this.audio.ui('ticket');
     this.hud.toast(mode === 'shift' ? 'Four pizzas on board. The shortest route is a straight line.' : mode === 'rampage' ? 'Extra large delivery. Nobody has to be home.' : 'Free roam. No clock, no conscience.', 'info');
   }
   pause(on: boolean) { if (!this.playing) return; this.paused = on; if (this.tank) { if (on) this.input.unlock(); else this.input.lock(); } this.input.capture = !on; this.audio.suspend(on); this.hud.screen(on ? 'pause' : 'play'); if (!on) this.input.sync(); this.last = performance.now(); }
@@ -129,6 +129,7 @@ export class Game {
   private homeAt(x: number, z: number, m = 0): Home | null { for (const h of this.town.homes) { if (Math.abs(h.x - x) + Math.abs(h.z - z) > 24) continue; if (Math.abs(h.st.lx(x, z)) < h.model.footprint.w / 2 - m && Math.abs(h.st.lz(x, z)) < h.model.footprint.d / 2 - m) return h; } return null; }
   private onBreak = (m: number, x: number, y: number, z: number, e: number, byCar: boolean, value: number, s: Structure, i: number) => {
     this.damageBill += value; if (e > 0) this.audio.break(MATS[m].sound, x, y, z, e); const tag = s.tag as (PropTag & { home?: boolean }) | null; const p = s.bp.pieces[i];
+    if (this.tank && this.playing && e > 0 && (tag?.home || tag && BUILDINGS.has(tag.kind))) this.audio.heavy(); // the first dented building brings out the electric guitars
     if (tag?.home) { if (p.group > 0) this.count('Furniture parts'); else if (m === Mat.Timber) this.count('Load-bearing studs'); else if (m === Mat.Glass) this.count('Windows'); else if (m === Mat.Drywall) this.count('Drywall sheets'); else if (m === Mat.Brick) this.count('Brickwork'); else if (m === Mat.Shingle || m === Mat.Tile) this.count('Roof and tile'); }
     else if (tag?.kind) {
       if (s.broken === 1) this.count(PROP_NAMES[tag.kind] ?? 'Garden fixtures');
@@ -317,4 +318,5 @@ export class Game {
     return { mode: this.mode, speedKmh: Math.abs(c.speed) * 3.6, gear, rpm: c.rpm, damage: this.hp, cash: this.cash, timeLeft: this.timeLeft, orders: this.orders.hud(c.pos[0], c.pos[2]), active: this.orders.active, propertyDamage: this.damageBill, combo: Math.floor(this.combo), comboLeft: this.comboLeft, x: c.pos[0], z: c.pos[2], yaw: Math.atan2(c.fwd[0], c.fwd[2]), target: t ? { x: t.x, z: t.z } : null, targetScreen: s && t ? { x: s.x, y: s.y, behind: s.behind, dist: Math.hypot(t.x - c.pos[0], t.z - c.pos[2]) } : null, homes: this.tank ? this.levelled : this.homesCrossed, gun: gp ? { x: gp.x, y: gp.y, behind: gp.behind, load: G.load, zoom: this.camMode === 'hood' } : null, people: this.res.list.filter((r: Resident) => r.customer).map(r => ({ x: r.x, z: r.z })), destroyed: this.town.homes.map(h => ({ x: h.x, z: h.z, d: h.st.destroyed })), prompt: this.prompt, boost: c.boostFuel, boosting: c.boosting, aimLabel: t?.label ?? '', lost: this.loose.filter(l => l.order && l.told).map(l => ({ x: l.o.position.x, z: l.o.position.z })) };
   }
 }
+const BUILDINGS = new Set<string>(['pizzeria', 'gasstation', 'shed']);
 const PROP_NAMES: Record<string, string> = { oak: 'Mature trees', maple: 'Mature trees', birch: 'Mature trees', pine: 'Mature trees', bush: 'Shrubbery', hedge: 'Hedges', flowers: 'Flower beds', picket: 'Fence panels', privacy: 'Fence panels', lamppost: 'Street lamps', powerpole: 'Power poles', hydrant: 'Fire hydrants', mailbox: 'Mailboxes', bin: 'Wheelie bins', gnome: 'Garden gnomes', flamingo: 'Plastic flamingos', stopsign: 'Stop signs (ironic)', streetsign: 'Street signs', trampoline: 'Trampolines', bbq: 'Barbecues', pizzeria: 'Own pizzeria (awkward)' };
