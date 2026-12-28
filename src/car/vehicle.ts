@@ -7,6 +7,8 @@ export interface VehicleSpec { wheelBase: number; track: number; wheelRadius: nu
 export interface DriveInput { throttle: number; brake: number; /** + = right */ steer: number; handbrake: boolean; boost: boolean }
 export type Surface = 'asphalt' | 'concrete' | 'grass' | 'rubble';
 
+const FINAL_DRIVE = 3.7;
+
 /** Physical delivery car: Jolt wheeled vehicle (engine, gearbox, differentials, tyre curves) plus light driving assists. */
 export class Vehicle {
   body: any; private con: any; private ctl: any; private bp = 0; private mp = 0; private keep: any[] = [];
@@ -15,7 +17,7 @@ export class Vehicle {
   private pp: V3 = [0, 0, 0]; private pq: [number, number, number, number] = [0, 0, 0, 1];
   fwd: V3 = [0, 0, 1]; up: V3 = [0, 1, 0]; right: V3 = [1, 0, 0];
   wheels = Array.from({ length: 4 }, () => ({ susp: 0.2, psusp: 0.2, spin: 0, pspin: 0, steer: 0, contact: false, slip: 0, x: 0, y: 0, z: 0, surface: 'asphalt' as Surface }));
-  rpm = 0; gear = 1; onGround = 0; airTime = 0; power = 1; grip = 1; boostFuel = 1; boosting = false; /** 0..1 from Destruction.crush: how firmly rubble holds the car. */ jam = 0; private steer = 0; private com: V3; private flip = 0;
+  rpm = 0; gear = 1; onGround = 0; airTime = 0; power = 1; grip = 1; boostFuel = 1; boosting = false; /** 0..1 from Destruction.crush: how firmly rubble holds the car. */ jam = 0; private steer = 0; private com: V3; private flip = 0; /** s left during which wheelspin built up against an obstacle is bled off. */ private snag = 0;
   readonly restLen: number;
 
   constructor(private ph: Physics, readonly spec: VehicleSpec, at: V3, yaw: number, private surfaceAt: (x: number, z: number) => 'asphalt' | 'concrete' | 'grass') {
@@ -36,7 +38,7 @@ export class Vehicle {
     });
     const cs = new J.WheeledVehicleControllerSettings(); const e = cs.mEngine; e.mMaxTorque = 520; e.mMinRPM = 900; e.mMaxRPM = 7200; e.mInertia = 0.28; const nt = e.mNormalizedTorque; nt.Clear(); nt.AddPoint(0, 0.75); nt.AddPoint(0.35, 0.98); nt.AddPoint(0.7, 1); nt.AddPoint(1, 0.78);
     const t = cs.mTransmission; t.mMode = J.ETransmissionMode_Auto; t.mGearRatios.clear(); for (const g of [3.1, 2.0, 1.42, 1.08, 0.85]) t.mGearRatios.push_back(g); t.mReverseGearRatios.clear(); t.mReverseGearRatios.push_back(-3.0); t.mSwitchTime = 0.12; t.mClutchReleaseTime = 0.12; t.mSwitchLatency = 0.25; t.mShiftUpRPM = 6300; t.mShiftDownRPM = 2900; t.mClutchStrength = 12;
-    cs.mDifferentials.clear(); for (const [l, r, q] of [[0, 1, 0.42], [2, 3, 0.58]]) { const d = new J.VehicleDifferentialSettings(); d.mLeftWheel = l; d.mRightWheel = r; d.mEngineTorqueRatio = q; d.mDifferentialRatio = 3.7; d.mLimitedSlipRatio = 1.25; cs.mDifferentials.push_back(d); }
+    cs.mDifferentials.clear(); for (const [l, r, q] of [[0, 1, 0.42], [2, 3, 0.58]]) { const d = new J.VehicleDifferentialSettings(); d.mLeftWheel = l; d.mRightWheel = r; d.mEngineTorqueRatio = q; d.mDifferentialRatio = FINAL_DRIVE; d.mLimitedSlipRatio = 1.25; cs.mDifferentials.push_back(d); }
     vs.mController = cs; vs.mAntiRollBars.clear(); for (const [l, r, k] of [[0, 1, 1600], [2, 3, 1200]]) { const a = new J.VehicleAntiRollBar(); a.mLeftWheel = l; a.mRightWheel = r; a.mStiffness = k; vs.mAntiRollBars.push_back(a); }
     const con = this.con = new J.VehicleConstraint(this.body, vs); const tester = new J.VehicleCollisionTesterCastCylinder(Layer.Wheel, 0.08); con.SetVehicleCollisionTester(tester);
     const cb = new J.VehicleConstraintCallbacksJS(); cb.GetCombinedFriction = (i: number, _d: number, tf: number, _b: number, _s: number) => { const w = this.wheels[i]; const s = w.surface; return tf * this.grip * (s === 'grass' ? 0.74 : s === 'rubble' ? 0.85 : 1); };
@@ -66,7 +68,18 @@ export class Vehicle {
     const s = this.spec, base = { ax: this.right, ay: this.up, az: this.fwd, v: this.vel, w: this.ang, com: this.comW(), mass: this.mass, push }; const beltY = s.height * 0.62;
     return [{ ...base, p: this.world([0, (0.26 + beltY) / 2, dir * ext]), half: [s.width / 2 + 0.02, (beltY - 0.26) / 2, s.length / 2 + 0.03 + ext] }, { ...base, p: this.world([0, (beltY + s.height + 0.12) / 2, -0.15 + dir * ext]), half: [s.width / 2 - 0.12, (s.height + 0.12 - beltY) / 2, s.length * 0.31 + ext] }];
   }
-  applyHits(hits: RamHit[]) { for (const h of hits) this.ph.impulse(this.body, h.j, h.at); }
+  applyHits(hits: RamHit[]) { if (hits.length) this.snag = 1; for (const h of hits) this.ph.impulse(this.body, h.j, h.at); }
+  /**
+   * Held by a wall, the wheels and the engine spin up to full revs. Once the car breaks free, that stored momentum would
+   * shoot it forward, so the wheels may only run a little ahead of the car, as in a normal launch. Pushing on the spot keeps its wheelspin.
+   */
+  private bleedSpin(dt: number, handbrake: boolean) {
+    const v = this.absSpeed, held = v < 1 && !handbrake && [0, 1, 2, 3].some(i => Math.abs(this.con.GetWheel(i).GetAngularVelocity()) * this.spec.wheelRadius > 6);
+    if (this.jam > 0.6 || held) this.snag = 1; if (this.snag <= 0) return; this.snag -= dt; if (v < 1) return;
+    const max = (v + 3 + Math.min(7, 2 * v)) / this.spec.wheelRadius; let cut = false;
+    for (let i = 0; i < 4; i++) { const w = this.con.GetWheel(i), a = w.GetAngularVelocity(); if (Math.abs(a) > max) { w.SetAngularVelocity(Math.sign(a) * max); cut = true; } }
+    if (!cut) return; const e = this.ctl.GetEngine(), rpm = max * Math.abs(this.ctl.GetTransmission().GetCurrentRatio()) * FINAL_DRIVE * 30 / Math.PI; if (e.GetCurrentRPM() > rpm) e.SetCurrentRPM(Math.max(900, rpm));
+  }
 
   update(inp: DriveInput, dt: number) {
     const sp = this.speed, abs = Math.abs(sp); this.pp = [...this.pos]; this.pq = [...this.quat];
@@ -75,11 +88,12 @@ export class Vehicle {
     // Same key brakes and then reverses, as people expect.
     let fwd = inp.throttle, brake = 0; if (inp.brake > 0) { if (sp > 1.2) brake = inp.brake; else fwd = -inp.brake; } if (inp.throttle > 0 && sp < -1.2) { brake = inp.throttle; fwd = 0; }
     this.boosting = inp.boost && this.boostFuel > 0.02 && inp.throttle > 0 && this.onGround > 1; this.boostFuel = clamp(this.boostFuel + (this.boosting ? -0.28 : 0.055) * dt, 0, 1);
-    this.ctl.SetDriverInput(fwd * this.power, this.steer, brake, inp.handbrake ? 1 : 0);
+    this.bleedSpin(dt, inp.handbrake); this.ctl.SetDriverInput(fwd * this.power, this.steer, brake, inp.handbrake ? 1 : 0);
     const M = this.mass; const F: V3 = [0, 0, 0]; const add = (d: V3, f: number) => { F[0] += d[0] * f; F[1] += d[1] * f; F[2] += d[2] * f; };
     if (this.boosting) add(this.fwd, M * 9.5); if (this.onGround > 1) { add(this.up, -M * 0.012 * abs * abs * 0.35); if (fwd > 0 && abs < 9 && !inp.handbrake) add(this.fwd, M * 2.2 * fwd * this.power); }
     // Wedged in rubble the wheels often hang free, so leaning on the throttle shoves the car directly.
-    if (this.jam > 0.2 && abs < 4 && !inp.handbrake) add(this.fwd, M * 6 * this.jam * fwd);
+    // It fades out as the car gets moving, or it would add to the launch once the car is free.
+    if (this.jam > 0.2 && abs < 4 && !inp.handbrake) add(this.fwd, M * 6 * this.jam * fwd * (this.snag > 0 ? clamp((2.5 - abs) / 1.5, 0, 1) : 1));
     // aerodynamic + soft top speed
     const vv = this.absSpeed; if (vv > 1) { const d = 0.55 * vv + (vv > 42 ? (vv - 42) * 400 : 0); add(this.vel, -d); }
     // yaw damping keeps slides catchable; in the air the car levels itself a little
