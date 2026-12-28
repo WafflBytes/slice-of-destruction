@@ -1,0 +1,52 @@
+/** Sound board: lab.html?m=audio. window.__audioTest() renders every effect offline and returns peak / RMS / spectral centroid. ?spec=1 draws spectrograms. */
+import { GameAudio } from '../fx/audio.ts';
+import { KINDS } from '../fx/synth.ts';
+
+type Frame = (a: GameAudio, t: number, first: boolean) => void;
+interface Case { name: string; sec: number; run: Frame; vol?: number }
+const once = (fn: (a: GameAudio) => void): Frame => (a, _t, first) => { if (first) fn(a); };
+const UI = ['tick', 'select', 'ticket', 'cash', 'stamp', 'fail', 'whoosh', 'countdown'] as const, VO = ['scream', 'yelp', 'angry', 'happy', 'gasp'] as const;
+const CASES: Case[] = [
+  ...KINDS.map(k => ({ name: 'break ' + k, sec: 0.8, run: once(a => a.break(k, 3, 1, 4, 90)) })),
+  ...KINDS.map(k => ({ name: 'smash ' + k, sec: 1.8, run: once(a => { for (let i = 0; i < 12; i++) a.break(k, 3, 1, 4 + i * 0.2, 400); }) })),
+  ...KINDS.map(k => ({ name: 'impact ' + k, sec: 0.8, run: once(a => a.impact(k, -2, 0, 4, 6, 30)) })),
+  { name: 'collapse small', sec: 3, run: once(a => a.collapse(5, 2, 5, 900)) }, { name: 'collapse house', sec: 5.5, run: once(a => a.collapse(5, 2, 9, 24000)) }, { name: 'creak', sec: 1.6, run: once(a => a.creak(3, 2, 3, 0.7)) },
+  { name: 'explosion grill', sec: 6, run: once(a => a.explosion(8, 1, 8, 3)) }, { name: 'explosion', sec: 6, run: once(a => a.explosion(8, 1, 8, 6)) }, { name: 'explosion station', sec: 6, run: once(a => a.explosion(8, 1, 8, 9)) }, { name: 'crash light', sec: 1.2, run: once(a => a.carCrash(0.25)) }, { name: 'crash heavy', sec: 2.2, run: once(a => a.carCrash(1)) }, { name: 'horn', sec: 1, run: (a, t) => a.horn(t < 0.6) },
+  ...VO.map(k => ({ name: 'voice ' + k, sec: 1.5, run: once(a => a.voice(k, 2, 1.6, 4, 1)) })), ...UI.map(k => ({ name: 'ui ' + k, sec: 1.2, run: once(a => a.ui(k)) })),
+  { name: 'engine idle', sec: 2, run: a => a.engine(0.01, 0, 0, 0) }, { name: 'engine cruise', sec: 2, run: a => a.engine(0.45, 0.4, 14, 0) }, { name: 'engine full', sec: 2, run: a => a.engine(0.92, 1, 30, 0) }, { name: 'engine wreck', sec: 2, run: a => a.engine(0.6, 1, 15, 1) },
+  { name: 'engine gears', sec: 6, run: (a, t) => { const p = (t % 1.9) / 1.9; a.engine(0.32 + p * 0.62, t < 5 ? 1 : 0, 6 + t * 5, 0.1); a.tyres(t < 0.8 ? 0.8 : 0, 'asphalt'); } },
+  { name: 'tyres asphalt', sec: 1.5, run: a => { a.tyres(0.9, 'asphalt'); a.engine(0.3, 0.2, 15, 0); } }, { name: 'tyres concrete', sec: 1.5, run: a => { a.tyres(0.9, 'concrete'); a.engine(0.3, 0.2, 15, 0); } }, { name: 'tyres grass', sec: 1.5, run: a => { a.tyres(0.6, 'grass'); a.engine(0.3, 0.2, 15, 0); } }, { name: 'tyres rubble', sec: 1.5, run: a => { a.tyres(0.5, 'rubble'); a.engine(0.3, 0.2, 10, 0); } },
+  { name: 'scrape', sec: 1.2, run: a => a.scrape(0.8) }, { name: 'interior engine', sec: 2, run: a => { a.interior(1); a.engine(0.6, 1, 14, 0); } }, { name: 'radio', sec: 14, run: (a, _t, f) => { if (f) { a.radio(true); a.prerollRadio(14); } } },
+  { name: 'DRIVE through a house', sec: 6, run: (a, t) => { const inn = t > 1.4 && t < 3.2; a.engine(0.55 + 0.1 * Math.sin(t * 2), 0.8, inn ? 11 : 18, 0.2); a.tyres(0.05, inn ? 'rubble' : 'grass'); a.interior(inn ? 1 : 0); for (const h of [1.4, 2.2, 3.1]) if (t >= h && t < h + 0.12) { for (let i = 0; i < 9; i++) a.break((['plaster', 'timber', 'wood', 'glass', 'plaster'] as const)[i % 5], Math.sin(i), 1, 2, 500); if (t < h + 0.02) a.carCrash(0.35); } if (t > 3.6 && t < 3.62) a.collapse(0, 2, -6, 9000); if (t > 3.2) for (let i = 0; i < 2; i++) a.impact('timber', i, 0, -6, 4, 12); } },
+  { name: 'slow motion smash', sec: 3, run: (a, _t, f) => { if (f) { a.setTimeScale(0.25); for (const k of KINDS) for (let i = 0; i < 6; i++) a.break(k, i, 1, 5, 900); } } },
+  { name: 'STRESS all at once', sec: 5, vol: 1, run: (a, t, f) => { a.engine(0.95, 1, 30, 0.8); a.tyres(1, 'asphalt'); a.scrape(1); a.interior(0.5); if (f) { a.radio(true); a.prerollRadio(5); a.horn(true); } if (t < 3.5) { for (let i = 0; i < 300; i++) a.break(KINDS[i % 10], Math.sin(i) * 6, 1, Math.cos(i) * 6, 50 + (i * 977) % 5000); for (let i = 0; i < 60; i++) a.impact(KINDS[i % 10], 2, 0, 2, 9, 80); a.collapse(3, 1, 3, 30000); a.explosion(4, 1, 4, 10); a.carCrash(1); a.voice('scream', 1, 1, 1, 1); } } },
+  { name: 'garbage input', sec: 0.8, run: a => { a.listener(NaN, 0, Infinity, NaN); a.engine(NaN, NaN, NaN, NaN); a.tyres(NaN, 'grass'); a.scrape(NaN); a.interior(NaN); a.break('glass', NaN, NaN, NaN, NaN); a.break('brick', 1, 1, 1, Infinity); a.impact('wood', NaN, 0, 0, NaN, NaN); a.collapse(NaN, 0, 0, NaN); a.explosion(0, 0, NaN, NaN); a.carCrash(NaN); a.voice('yelp', NaN, 0, 0, NaN); a.setTimeScale(NaN); a.setVolumes(NaN, NaN, NaN); } },
+];
+async function render(c: Case): Promise<{ buf: AudioBuffer; maxVoices: number }> {
+  const R = 44100, ctx = new OfflineAudioContext(2, Math.ceil(c.sec * R), R), a = new GameAudio(ctx); let mv = 0; a.setVolumes(c.vol ?? 0.8, c.vol ?? 0.5, c.vol ?? 0.9); a.listener(0, 1.5, 0, 0);
+  const st = 128 * 6 / R; for (let k = 1; k * st < c.sec - 0.05; k++) { const t = k * st; ctx.suspend(t).then(() => { c.run(a, t, k === 1); return Promise.resolve(); }).then(() => { mv = Math.max(mv, a.activeVoices); return ctx.resume(); }); }
+  return { buf: await ctx.startRendering(), maxVoices: mv };
+}
+function fft(re: Float32Array, im: Float32Array) { const n = re.length; for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; } } for (let L = 2; L <= n; L <<= 1) { const w = -2 * Math.PI / L; for (let i = 0; i < n; i += L) for (let k = 0; k < L / 2; k++) { const c = Math.cos(w * k), s = Math.sin(w * k), p = i + k, q = p + L / 2, x = re[q] * c - im[q] * s, y = re[q] * s + im[q] * c; re[q] = re[p] - x; im[q] = im[p] - y; re[p] += x; im[p] += y; } } }
+const mags = (d: Float32Array, at: number, n = 1024) => { const re = new Float32Array(n), im = new Float32Array(n); for (let i = 0; i < n; i++) re[i] = (d[at + i] ?? 0) * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / n)); fft(re, im); return Float32Array.from({ length: n / 2 }, (_, i) => Math.hypot(re[i], im[i])); };
+export interface Report { name: string; peak: number; rms: number; loudest: number; centroid: number; bad: number; voices: number; ms: number; flag: string }
+async function audioTest(only?: string): Promise<{ ok: boolean; buildMs: number; rows: Report[] }> {
+  const rows: Report[] = [], box = document.getElementById('spec'); const buildMs = new GameAudio().buildMs;
+  for (const c of CASES) {
+    if (only && !c.name.includes(only)) continue; const t0 = performance.now(), { buf, maxVoices } = await render(c), took = performance.now() - t0; let peak = 0, sum = 0, bad = 0, loud = 0; const L = buf.getChannelData(0), n = L.length;
+    for (let ch = 0; ch < 2; ch++) { const d = buf.getChannelData(ch); let w = 0; for (let i = 0; i < n; i++) { const v = d[i]; if (!Number.isFinite(v)) { bad++; continue; } peak = Math.max(peak, Math.abs(v)); sum += v * v; w += v * v; if (i % 2205 === 2204) { loud = Math.max(loud, Math.sqrt(w / 2205)); w = 0; } } }
+    const rms = Math.sqrt(sum / n / 2); let cs = 0, ms = 0; for (let t = 0; t + 1024 < n; t += 2048) mags(L, t).forEach((m, i) => { cs += m * m * i * 43.07; ms += m * m; });
+    const flag = bad ? 'NAN' : peak >= 0.999 ? 'CLIP' : loud < 0.004 ? 'SILENT' : maxVoices > 32 ? 'VOICES' : ''; rows.push({ name: c.name, peak: +peak.toFixed(3), rms: +rms.toFixed(4), loudest: +loud.toFixed(3), centroid: Math.round(cs / (ms || 1)), bad, voices: maxVoices, ms: Math.round(took), flag });
+    if (box) { const W = 300, H = 96, cv = document.createElement('canvas'); cv.width = W; cv.height = H + 14; const g = cv.getContext('2d')!, im = g.createImageData(W, H); for (let x = 0; x < W; x++) { const m = mags(L, Math.floor(x / W * (n - 1024))); for (let y = 0; y < H; y++) { const f = 40 * (16000 / 40) ** (1 - y / H), k = Math.min(511, f / 43.07), i = k | 0, v = m[i] + ((m[i + 1] ?? 0) - m[i]) * (k - i), db = Math.max(0, Math.min(1, (20 * Math.log10(v + 1e-6) + 45) / 75)), o = (y * W + x) * 4; im.data[o] = 255 * Math.min(1, db * 1.7); im.data[o + 1] = 230 * db * db; im.data[o + 2] = 120 * Math.max(0, db - 0.6) * 2.5 + 30 * db; im.data[o + 3] = 255; } } g.putImageData(im, 0, 14); g.fillStyle = '#eee'; g.font = '11px sans-serif'; g.fillText(`${c.name}  ${c.sec}s  pk ${peak.toFixed(2)}`, 2, 10); box.appendChild(cv); }
+  }
+  return { ok: rows.every(r => !r.flag), buildMs: Math.round(buildMs), rows };
+}
+export default (q: URLSearchParams) => {
+  const w = window as unknown as Record<string, unknown>; document.body.style.cssText = 'margin:0;padding:12px;height:auto;min-height:100%;overflow:auto;background:#221a15;color:#f3e7c9;font:13px sans-serif'; document.documentElement.style.overflow = 'auto';
+  if (q.has('spec')) { const d = document.createElement('div'); d.id = 'spec'; d.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,300px);gap:6px'; document.body.appendChild(d); w.__audioTest = audioTest; void audioTest(q.get('only') ?? undefined).then(r => { w.__result = r; w.__ready = true; }); return; }
+  const a = new GameAudio(); w.audio = a; w.__audioTest = audioTest; w.__cases = CASES; const head = document.createElement('p'); head.textContent = `Bank built in ${a.buildMs.toFixed(0)} ms. Click a sound.`; document.body.appendChild(head); let stop = 0;
+  const btn = (n: string, fn: () => void) => { const b = document.createElement('button'); b.textContent = n; b.style.cssText = 'margin:3px;padding:7px 11px;font:13px sans-serif'; b.onclick = () => { a.resume(); fn(); }; document.body.appendChild(b); };
+  const quiet = () => { cancelAnimationFrame(stop); a.engine(0, 0, 0, 0); a.tyres(0, 'asphalt'); a.scrape(0); a.interior(0); a.horn(false); a.setTimeScale(1); };
+  for (const c of CASES) btn(c.name, () => { quiet(); const t0 = performance.now(); let first = true; const f = () => { const t = (performance.now() - t0) / 1000; if (t > c.sec) { quiet(); return; } c.run(a, t, first); first = false; stop = requestAnimationFrame(f); }; f(); });
+  let radio = false; btn('radio on/off', () => a.radio(radio = !radio)); btn('pause on', () => a.suspend(true)); btn('pause off', () => a.suspend(false)); btn('self-test', () => { void audioTest().then(r => { console.table(r.rows); head.textContent = `${r.ok ? 'All good' : 'PROBLEMS'}: ${r.rows.filter(x => x.flag).map(x => x.name + ' ' + x.flag).join(', ')}`; }); }); w.__ready = true;
+};
