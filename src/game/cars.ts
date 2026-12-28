@@ -4,6 +4,8 @@ import type { Destruction, RamHit } from '../core/destruct.ts';
 import { type V3, clamp } from '../core/math.ts';
 import { Layer, type Physics } from '../core/physics.ts';
 import type { carMaterial } from '../car/parts/paint.ts';
+import { GX, GZ, PRESSED } from '../car/parts/rig.ts';
+import type { Tank } from '../car/tank.ts';
 import { type CarModel, TRAFFIC_VARIANTS, buildTrafficCar } from '../car/carModel.ts';
 import { MATS, Mat } from '../core/materials.ts';
 import { ROAD_W, roads } from '../world/layout.ts';
@@ -12,7 +14,7 @@ const COLORS = [0xb9bcc0, 0x23262b, 0xe6e4de, 0x3c5a78, 0x7b2a26, 0x4a5a48, 0x8c
 interface Path { pts: V3[]; len: number[]; s: number; total: number }
 interface Blocker { x: number; z: number; r: number }
 export interface NpcCar { model: CarModel; body: any; bp: number; mp: number; com: V3; v: V3; p0: Float32Array; p1: Float32Array; awake: boolean; r: number; driver: { road: number; dir: 1 | -1; path: Path; speed: number; honk: number } | null; dentT: number; spin: number;
-  /** belongs to the moving traffic, so it is replaced after a crash */ traffic: boolean; /** s during which what happens to it is the player's doing */ blame: number; /** s without moving */ still: number; onRoad: boolean; /** burnt out */ wreck: boolean; paint: number; /** the body sits this much lower without wheels */ drop: number; index: number; /** 0..1 rolled flat by a tank */ flat: number; /** s of being leaned on by one */ press: number; shape: any }
+  /** belongs to the moving traffic, so it is replaced after a crash */ traffic: boolean; /** s during which what happens to it is the player's doing */ blame: number; /** s without moving */ still: number; onRoad: boolean; /** burnt out */ wreck: boolean; paint: number; /** the body sits this much lower without wheels */ drop: number; index: number; /** 0..1 crushed by a tank */ flat: number; /** height of each spot of the body, see under() */ caps: Float32Array; torn: Uint8Array; /** 0..1 how far the tracks have got hold of it */ bite: number; sunk: number; solid: number; counted: boolean; /** pressed on by under() instead of the physics engine */ own: boolean; shape: any }
 
 export class Cars {
   readonly list: NpcCar[] = []; readonly group = new THREE.Group();
@@ -22,6 +24,8 @@ export class Cars {
   onWreck: (x: number, y: number, z: number) => void = () => { };
   /** A tank has driven over a car. */
   onFlat: (x: number, y: number, z: number) => void = () => { };
+  /** Metal giving way under a tank, k = 0..1. */
+  onCrunch: (x: number, y: number, z: number, k: number) => void = () => { };
   private tick = 0; private player: V3 = [0, 0, 0]; private pv: V3 = [0, 0, 0]; private heading: V3 = [0, 0, 1]; private cam = new THREE.Vector3(); private tokens = BURST; private heavy: Blocker[] = [];
   constructor(private ph: Physics, private d: Destruction, private onCrash: (c: NpcCar, x: number, y: number, z: number, dv: number) => void) { }
 
@@ -31,7 +35,7 @@ export class Cars {
     const w = sp.width / 2 - 0.12, zz = sp.wheelBase / 2, r = sp.wheelRadius; const feet = [-1, 1].map(s => this.ph.hull([[-w, 0.02, s * zz - r * 0.5], [w, 0.02, s * zz - r * 0.5], [-w, 0.02, s * zz + r * 0.5], [w, 0.02, s * zz + r * 0.5], [-w, 0.34, s * zz - r], [w, 0.34, s * zz - r], [-w, 0.34, s * zz + r], [w, 0.34, s * zz + r]] as V3[], 300));
     const comp = this.ph.compound([...sp.hulls.map(h => ({ shape: this.ph.hull(h, 260), p: [0, 0, 0] as V3 })), ...feet.map(f => ({ shape: f, p: [0, 0, 0] as V3 }))]); const c = comp.GetCenterOfMass(); const off = new J.Vec3(-c.GetX(), 0.42 - c.GetY(), -c.GetZ()); const sh = new J.OffsetCenterOfMassShape(comp, off); sh.AddRef();
     const body = this.ph.body(sh, [x, 0.02, z], [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)], true, Layer.Big, { mass: 1250, friction: traffic ? 0.05 : 0.55, restitution: 0.1, linDamp: 0.05, angDamp: 0.4, active: traffic, maxAng: 8 });
-    const o: NpcCar = { model, body, bp: this.ph.bodyPtr(body), mp: this.ph.motionPtr(body), com: [0, 0.42, 0], v: [0, 0, 0], p0: new Float32Array(7), p1: new Float32Array(7), awake: true, r: Math.hypot(sp.length, sp.width) / 2, driver: null, dentT: 0, spin: 0, traffic, blame: 0, still: 0, onRoad: false, wreck: false, paint: 0, drop: 0, index: this.list.length, flat: 0, press: 0, shape: sh }; this.read(o); o.onRoad = onRoad(x, z); o.p0.set(o.p1); this.group.add(model.group); this.list.push(o); this.draw(o, 1); o.awake = traffic; return o;
+    const o: NpcCar = { model, body, bp: this.ph.bodyPtr(body), mp: this.ph.motionPtr(body), com: [0, 0.42, 0], v: [0, 0, 0], p0: new Float32Array(7), p1: new Float32Array(7), awake: true, r: Math.hypot(sp.length, sp.width) / 2, driver: null, dentT: 0, spin: 0, traffic, blame: 0, still: 0, onRoad: false, wreck: false, paint: 0, drop: 0, index: this.list.length, flat: 0, caps: model.tops.slice(), torn: new Uint8Array(GX * GZ), bite: 0, sunk: 0, solid: 0, counted: false, own: false, shape: sh }; this.read(o); o.onRoad = onRoad(x, z); o.p0.set(o.p1); this.group.add(model.group); this.list.push(o); this.draw(o, 1); o.awake = traffic; return o;
   }
   private read(o: NpcCar) { const h = this.ph.heap; const p = o.p1; for (let k = 0; k < 3; k++) p[k] = h[o.bp + k]; for (let k = 0; k < 4; k++) p[3 + k] = h[o.bp + 4 + k]; }
 
@@ -120,22 +124,61 @@ export class Cars {
   private static coat(m: CarModel) { return (m.materials[0] as ReturnType<typeof carMaterial>).car; }
   /** Whatever sits in the car besides bodywork, glass and wheels: the driver. */
   private static others(m: CarModel) { return m.group.children.slice(2).filter(o => !m.wheels.includes(o)); }
-  /** Whatever a tank leans on for a moment goes underneath it. Thin enough then for the road wheels to climb over. */
-  under(dt: number, toLocal: (p: V3) => V3, hw: number, hl: number, speed: number) {
+  /**
+   * A tank against the cars around it. Every spot of a car's body has a height. Where the underside of the tank is lower, the spot
+   * is pushed down at a limited speed and pushes back, weakly while there is only a roof or a hood to fold and hard once it is a
+   * block of metal, so the tank climbs what it crushes. A touch only shoves the car: it takes a moment of leaning on it, or
+   * speed, for the tracks to bite and pull the tank up.
+   */
+  under(dt: number, tank: Tank) {
+    const T: V3 = [tank.pos[0], tank.pos[1], tank.pos[2]], /** m/s: metal folds faster under a fast tank */ fall = 2 + tank.absSpeed * 0.4;
     for (const c of this.list) {
-      if (c.flat || Math.hypot(c.p1[0] - this.player[0], c.p1[2] - this.player[2]) > hl + c.r + 0.5) continue; const q = c.p1, sp = c.model.spec, f = Math.atan2(2 * (q[3] * q[5] + q[6] * q[4]), 1 - 2 * (q[3] * q[3] + q[4] * q[4])), s = Math.sin(f), k = Math.cos(f); let hit = false;
-      for (let i = -2; i <= 2 && !hit; i++) for (let j = -1; j <= 1; j++) { const x = j * sp.width / 2, z = i * sp.length / 4, l = toLocal([q[0] + k * x + s * z, q[1], q[2] - s * x + k * z]); if (Math.abs(l[0]) < hw + 0.12 && Math.abs(l[2]) < hl + 0.22) { hit = true; break; } }
-      c.press = hit && Math.abs(speed) > 0.4 ? c.press + dt : Math.max(0, c.press - dt); if (c.press > 0.1) this.squash(c);
+      if (Math.hypot(c.p1[0] - T[0], c.p1[2] - T[2]) > c.r + 6) { c.bite = 0; continue; }
+      const q = c.p1, [x, y, z, w] = [q[3], q[4], q[5], q[6]], sp = c.model.spec, X: V3 = [1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y)], Y: V3 = [2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x)], Z: V3 = [2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)];
+      const at = (a: number, b: number, d: number): V3 => [0, 1, 2].map(k => q[k] + X[k] * a + Y[k] * (b - c.com[1]) + Z[k] * d) as V3; const mid = tank.toLocal(at(0, 0, 0));
+      // Lying on its side or thrown on top it is an ordinary obstacle.
+      const own = Y[1] > 0.75 && mid[1] < 0.9; if (own !== c.own) { c.own = own; this.ph.setLayer(c.body, own ? Layer.Auto : Layer.Big); } if (!own) continue;
+      const bow: V3 = [0, 0, 0]; let nb = 0, load = 0, sunk = 0; const g = 0.25 + 0.75 * c.bite;
+      for (let j = 0; j < GZ; j++) for (let i = 0; i < GX; i++) {
+        const k = i + GX * j, cap = c.caps[k], lx = ((i + 0.5) / GX - 0.5) * sp.width, lz = ((j + 0.5) / GZ - 0.5) * sp.length, W = at(lx, cap, lz), l = tank.toLocal(W), u = tank.underside(l[0], l[2]); if (!(l[1] > u)) continue; const pen = l[1] - u, hard = 1 - clamp((cap - PRESSED) / (c.model.tops[k] - PRESSED), 0, 1);
+        if (Math.abs(l[2]) > 1.9 || Math.abs(mid[0]) > 1.6) { nb++; for (let e = 0; e < 3; e++) bow[e] += W[e]; }
+        const v = tank.velAt(W)[1], F = (4000 + 38000 * hard ** 3) * Math.min(1, pen / 0.1) * clamp(1 - v * 0.9, 0, 2) * g; load += F; this.ph.impulse(tank.body, [0, F * dt, 0], W);
+        const n = Math.max(PRESSED, cap - Math.min(pen, fall * Math.min(1, pen / 0.12) * g * dt)); if (n < cap) { c.caps[k] = n; sunk += cap - n; }
+      }
+      if (!nb && !load) { c.bite = Math.max(0, c.bite - dt); continue; }
+      this.ph.wake(c.body); c.awake = true; c.still = 0; c.blame = BLAME; if (c.driver) { c.driver = null; c.model.setLights(true, false, false); } this.ph.bi.SetFriction(c.body.GetID(), 0.6);
+      const push = (J: V3, p: V3) => { this.ph.impulse(c.body, J, p); for (let e = 0; e < 3; e++) c.v[e] += J[e] / MASS; }; // c.v too, or it would count as a crash
+      if (nb) {
+        const p: V3 = [bow[0] / nb, bow[1] / nb, bow[2] / nb], tv = tank.velAt(p), side = Math.abs(mid[2]) < 2 && Math.abs(mid[0]) > 1.6, n = side ? tank.right : tank.fwd, s = Math.sign(side ? mid[0] : mid[2]) || 1, rel = ((tv[0] - c.v[0]) * n[0] + (tv[2] - c.v[2]) * n[2]) * s;
+        if (rel > 0) {
+          const J = Math.min(rel * MASS * 0.5, 30000 * (1 - 0.85 * c.bite) * dt); push([n[0] * s * J, 0, n[2] * s * J], [p[0], q[1], p[2]]); this.ph.impulse(tank.body, [-n[0] * s * J, 0, -n[2] * s * J], tank.comW());
+          if (rel > 0.7 && c.dentT <= 0) { c.dentT = 0.22; const d: V3 = [p[0] - q[0], 0, p[2] - q[2]], lx = d[0] * X[0] + d[2] * X[2], lz = d[0] * Z[0] + d[2] * Z[2], e = 1 / Math.max(Math.abs(lx) / (sp.width / 2), Math.abs(lz) / (sp.length / 2), 0.2); c.model.dent([lx * e, 0.65, lz * e], [(n[0] * X[0] + n[2] * X[2]) * s, -0.1, (n[0] * Z[0] + n[2] * Z[2]) * s], Math.min(0.32, 0.05 + rel * 0.045)); this.shed(c); this.onCrash(c, p[0], 0.7, p[2], Math.min(8, 1 + rel)); }
+        }
+        c.bite = Math.min(1, c.bite + dt * (0.55 + Math.max(0, rel - 2.5) * 1.1));
+      }
+      // Under the tracks it stays where it is: they stand still where they touch it.
+      if (load) { const s = Math.hypot(c.v[0], c.v[2]), J = Math.min(s * MASS * 0.6, load * dt) * c.bite ** 2; if (s > 0.01) push([-c.v[0] / s * J, Math.min(0, -c.v[1]) * MASS * 0.5, -c.v[2] / s * J], [q[0], q[1], q[2]]); }
+      if (sunk) this.fold(c, sunk, at);
     }
   }
-  private squash(c: NpcCar) {
-    c.flat = 0.01; c.driver = null; c.blame = BLAME; const sp = c.model.spec, H = 0.15, box = this.ph.box([sp.width / 2 - 0.06, H, sp.length / 2 - 0.1], 300, 0.02), sh = this.ph.compound([{ shape: box, p: [0, H + 0.02, 0] }]);
-    for (const [x, z] of [[0.5, 1], [-0.5, 1], [0, -1], [0.9, 0], [-0.9, 0]]) c.model.dent([x * sp.width / 2, 1, z * sp.length / 2], [0, -1, 0], 0.4); c.model.damage = Math.max(c.model.damage, 0.75); this.shed(c); c.model.setLights(false, false, false);
-    this.ph.bi.SetShape(c.body.GetID(), sh, false, this.ph.J.EActivation_Activate); this.ph.bi.SetFriction(c.body.GetID(), 0.9); this.ph.setLayer(c.body, Layer.Car); c.com = [0, H + 0.02, 0]; c.drop *= 0.3; c.awake = true; this.read(c); c.p0.set(c.p1); c.v = [0, c.v[1], 0]; this.ph.setVel(c.body, c.v, [0, 0, 0]); this.onFlat(c.p1[0], 0.5, c.p1[2]);
+  /** Show, sound and settle what the tank has pushed down. */
+  private fold(c: NpcCar, sunk: number, at: (a: number, b: number, d: number) => V3) {
+    c.sunk += sunk; if ((this.tick + c.index) % 3) return; const m = c.model, sp = m.spec; let full = 0, now = 0, hit = -1; for (let k = 0; k < c.caps.length; k++) { full += m.tops[k] - PRESSED; now += c.caps[k] - PRESSED; if (hit < 0 && !c.torn[k] && c.caps[k] < m.tops[k] * 0.8) hit = k; } c.flat = 1 - now / full; m.press(c.caps); c.drop *= 0.95;
+    if (hit >= 0) { c.torn[hit] = 1; m.dent([((hit % GX + 0.5) / GX - 0.5) * sp.width, c.caps[hit], ((Math.floor(hit / GX) + 0.5) / GZ - 0.5) * sp.length], [0, -1, 0], 0.24); this.shed(c); }
+    if (c.flat > 0.1 && m.damage < 0.6) m.damage = 0.6; if (c.flat > 0.15) { m.setLights(false, false, false); Cars.others(m).forEach(o => { o.visible = false; }); }
+    if (c.sunk > 1.6) { const i = hit >= 0 ? hit : 0, p = at(((i % GX + 0.5) / GX - 0.5) * sp.width, c.caps[i], ((Math.floor(i / GX) + 0.5) / GZ - 0.5) * sp.length); this.onCrunch(p[0], p[1], p[2], Math.min(1, c.sunk / 4)); c.sunk = 0; }
+    if (c.flat > 0.5 && !c.counted) { c.counted = true; this.onFlat(c.p1[0], 0.5, c.p1[2]); }
+    if (c.flat > c.solid + 0.06) { c.solid = c.flat; this.reshape(c); }
   }
-  private round(c: NpcCar) { if (!c.flat) return; c.flat = c.press = 0; c.com = [0, 0.42, 0]; c.model.group.scale.y = 1; this.ph.setLayer(c.body, Layer.Big); this.ph.bi.SetShape(c.body.GetID(), c.shape, false, this.ph.J.EActivation_Activate); }
+  /** Collision shape for everything but the tank: a row of blocks as high as what is left. */
+  private reshape(c: NpcCar) {
+    const sp = c.model.spec, J = this.ph.J, dz = sp.length / GZ; const kids: { shape: any; p: V3 }[] = []; for (let j = 0; j < GZ; j++) { let h = 0; for (let i = 0; i < GX; i++) h += c.caps[i + GX * j] / GX; h = Math.max(0.12, h / 2 - 0.02); kids.push({ shape: this.ph.box([sp.width / 2 - 0.08, h, dz / 2], 300, 0.02), p: [0, h + 0.02, (j + 0.5) * dz - sp.length / 2] }); }
+    const comp = this.ph.compound(kids), g = comp.GetCenterOfMass(), sh = new J.OffsetCenterOfMassShape(comp, new J.Vec3(-g.GetX(), c.com[1] - g.GetY(), -g.GetZ())); this.ph.bi.SetShape(c.body.GetID(), sh, false, J.EActivation_Activate); comp.Release(); for (const k of kids) k.shape.Release();
+  }
+  /** As good as new. */
+  private round(c: NpcCar) { c.bite = c.sunk = c.solid = 0; c.counted = false; if (!c.flat) return; c.flat = 0; c.caps.set(c.model.tops); c.torn.fill(0); Cars.others(c.model).forEach(o => { o.visible = true; }); this.ph.bi.SetShape(c.body.GetID(), c.shape, false, this.ph.J.EActivation_Activate); }
   /** Distance along a line to the first car, Infinity = none. */
-  trace(p: V3, d: V3, len: number) { let best = Infinity; for (const c of this.list) { const r = c.model.spec.width / 2 + 0.1, y = c.flat ? 0.3 : 0.75, ox = p[0] - c.p1[0], oy = p[1] - y, oz = p[2] - c.p1[2], q = c.p1, f = Math.atan2(2 * (q[3] * q[5] + q[6] * q[4]), 1 - 2 * (q[3] * q[3] + q[4] * q[4])); for (const e of [-1.2, 0, 1.2]) { const x = ox - Math.sin(f) * e, z = oz - Math.cos(f) * e, b = x * d[0] + oy * d[1] + z * d[2], g = b * b - (x * x + oy * oy + z * z) + r * r; if (g > 0) { const t = -b - Math.sqrt(g); if (t > 0 && t < len && t < best) best = t; } } } return best; }
+  trace(p: V3, d: V3, len: number) { let best = Infinity; for (const c of this.list) { const r = c.model.spec.width / 2 + 0.1, y = c.flat > 0.5 ? 0.3 : 0.75, ox = p[0] - c.p1[0], oy = p[1] - y, oz = p[2] - c.p1[2], q = c.p1, f = Math.atan2(2 * (q[3] * q[5] + q[6] * q[4]), 1 - 2 * (q[3] * q[3] + q[4] * q[4])); for (const e of [-1.2, 0, 1.2]) { const x = ox - Math.sin(f) * e, z = oz - Math.cos(f) * e, b = x * d[0] + oy * d[1] + z * d[2], g = b * b - (x * x + oy * oy + z * z) + r * r; if (g > 0) { const t = -b - Math.sqrt(g); if (t > 0 && t < len && t < best) best = t; } } } return best; }
 
   /** An explosion: dents, a shove, and the closest cars burn out. */
   blast(x: number, z: number, r: number) {
@@ -166,11 +209,11 @@ export class Cars {
   }
   private static q0 = new THREE.Quaternion(); private static q1 = new THREE.Quaternion(); private static v = new THREE.Vector3();
   private draw(c: NpcCar, a: number) {
-    const g = c.model.group, p = c.p0, q = c.p1; if (c.flat) g.scale.y = 1 - 0.74 * c.flat; Cars.q0.set(p[3], p[4], p[5], p[6]); Cars.q1.set(q[3], q[4], q[5], q[6]); g.quaternion.copy(Cars.q0.slerp(Cars.q1, a)); Cars.v.set(0, -c.com[1] - (c.drop && c.drop * Math.max(0, 1 - 2 * (q[3] * q[3] + q[5] * q[5]))), 0).applyQuaternion(g.quaternion); g.position.set(p[0] + (q[0] - p[0]) * a + Cars.v.x, p[1] + (q[1] - p[1]) * a + Cars.v.y, p[2] + (q[2] - p[2]) * a + Cars.v.z); if (c.driver) for (const w of c.model.wheels) w.rotation.x = c.spin;
+    const g = c.model.group, p = c.p0, q = c.p1; Cars.q0.set(p[3], p[4], p[5], p[6]); Cars.q1.set(q[3], q[4], q[5], q[6]); g.quaternion.copy(Cars.q0.slerp(Cars.q1, a)); Cars.v.set(0, -c.com[1] - (c.drop && c.drop * Math.max(0, 1 - 2 * (q[3] * q[3] + q[5] * q[5]))), 0).applyQuaternion(g.quaternion); g.position.set(p[0] + (q[0] - p[0]) * a + Cars.v.x, p[1] + (q[1] - p[1]) * a + Cars.v.y, p[2] + (q[2] - p[2]) * a + Cars.v.z); if (c.driver) for (const w of c.model.wheels) w.rotation.x = c.spin;
   }
   /** Cars further away than this are not drawn, m. */ range = 260;
   /** Full detail up to this distance, m. */ sharp = 60;
-  frame(a: number, cam: THREE.Vector3) { this.cam.copy(cam); for (const c of this.list) { const g = c.model.group; if (c.flat && c.flat < 1) { c.flat = Math.min(1, c.flat + 0.09); this.draw(c, a); } g.visible = Math.abs(g.position.x - cam.x) + Math.abs(g.position.z - cam.z) < this.range; c.model.far(Math.hypot(g.position.x - cam.x, g.position.z - cam.z) > this.sharp); if (c.awake) this.draw(c, a); } }
+  frame(a: number, cam: THREE.Vector3) { this.cam.copy(cam); for (const c of this.list) { const g = c.model.group; g.visible = Math.abs(g.position.x - cam.x) + Math.abs(g.position.z - cam.z) < this.range; c.model.far(Math.hypot(g.position.x - cam.x, g.position.z - cam.z) > this.sharp); if (c.awake) this.draw(c, a); } }
 }
 /** Panels and wheels thrown at once at most, and per second after that. */
 const BURST = 10, PER_SECOND = 5, MASS = 1250, /** s a car stays the player's fault after it came to rest */ BLAME = 6;

@@ -3,7 +3,7 @@ import type { V3 } from './math.ts';
 
 export type JoltT = Awaited<ReturnType<typeof initJolt>>;
 
-export enum Layer { World, Struct, Car, Big, Small, Wheel, /** Rubble the car is currently working through: hits the world and other rubble, not the car. */ Ghost, /** Road wheels of a tank: they stand on the ground, floor slabs and cars. House parts and rubble get pressed into the ground, not climbed. */ Track, Count }
+export enum Layer { World, Struct, Car, Big, Small, Wheel, /** Rubble the car is currently working through: hits the world and other rubble, not the car. */ Ghost, /** Road wheels of a tank: they stand on the ground and floor slabs. House parts and rubble get pressed into the ground, not climbed. */ Track, /** A car near a tank: like Big, but Cars works out itself how the two press on each other. */ Auto, Count }
 
 export const FIXED_DT = 1 / 60;
 export const GRAVITY = 9.81;
@@ -22,10 +22,10 @@ export class Physics {
     const f = new J.ObjectLayerPairFilterTable(Layer.Count);
     const on = (a: Layer, b: Layer) => f.EnableCollision(a, b);
     for (const l of [Layer.Car, Layer.Big, Layer.Small, Layer.Wheel]) { on(Layer.World, l); on(Layer.Struct, l); }
-    on(Layer.Car, Layer.Car); on(Layer.Car, Layer.Big); on(Layer.Car, Layer.Small); on(Layer.Big, Layer.Big); on(Layer.Big, Layer.Small); on(Layer.Wheel, Layer.Big); on(Layer.World, Layer.Ghost); on(Layer.Struct, Layer.Ghost); on(Layer.Big, Layer.Ghost); on(Layer.World, Layer.Track); on(Layer.Car, Layer.Track);
+    on(Layer.Car, Layer.Car); on(Layer.Car, Layer.Big); on(Layer.Car, Layer.Small); on(Layer.Big, Layer.Big); on(Layer.Big, Layer.Small); on(Layer.Wheel, Layer.Big); on(Layer.World, Layer.Ghost); on(Layer.Struct, Layer.Ghost); on(Layer.Big, Layer.Ghost); on(Layer.World, Layer.Track); for (const l of [Layer.World, Layer.Struct, Layer.Big, Layer.Small, Layer.Ghost, Layer.Auto]) on(Layer.Auto, l);
     // Small rubble ignores other small rubble. That keeps a collapsing house cheap.
     const NBP = 4; const bpl = new J.BroadPhaseLayerInterfaceTable(Layer.Count, NBP);
-    const map = [0, 1, 2, 2, 3, 2, 3, 2]; map.forEach((b, l) => bpl.MapObjectToBroadPhaseLayer(l, new J.BroadPhaseLayer(b)));
+    const map = [0, 1, 2, 2, 3, 2, 3, 2, 2]; map.forEach((b, l) => bpl.MapObjectToBroadPhaseLayer(l, new J.BroadPhaseLayer(b)));
     s.mObjectLayerPairFilter = f; s.mBroadPhaseLayerInterface = bpl; s.mObjectVsBroadPhaseLayerFilter = new J.ObjectVsBroadPhaseLayerFilterTable(bpl, NBP, f, Layer.Count);
     p.jolt = new J.JoltInterface(s); J.destroy(s); p.sys = p.jolt.GetPhysicsSystem(); p.bi = p.sys.GetBodyInterfaceNoLock();
     p.v1 = new J.Vec3(); p.v2 = new J.Vec3(); p.r1 = new J.RVec3(); p.q1 = new J.Quat();

@@ -26,7 +26,7 @@ const toBuffer = (b: Buf): AudioBuffer => { let a = buffers.get(b); if (!a) { a 
 interface Graph {
   ctx: BaseAudioContext; master: GainNode; world: GainNode; slow: BiquadFilterNode; sfx: GainNode; ui: GainNode; music: GainNode; radioIn: GainNode; radioLp: BiquadFilterNode; radioLv: GainNode;
   engBus: GainNode; cabin: BiquadFilterNode; engLp: BiquadFilterNode; dip: GainNode; engRoom: GainNode; room: GainNode; street: GainNode; roomOut: GainNode; streetOut: GainNode;
-  on: Loop[]; off: Loop[]; squeal: Loop; asphalt: Loop; grass: Loop; rubble: Loop; wind: Loop; scrape: Loop; rattle: Loop; roomTone: Loop; horn: GainNode;
+  on: Loop[]; off: Loop[]; squeal: Loop; asphalt: Loop; grass: Loop; rubble: Loop; wind: Loop; scrape: Loop; rattle: Loop; roomTone: Loop; horn: GainNode; truck: { g: GainNode; tones: { o: OscillatorNode; f: number }[]; from: number };
 }
 
 export class GameAudio {
@@ -64,9 +64,12 @@ export class GameAudio {
     const loop = (b: Buf, to: AudioNode): Loop => { const src = ctx.createBufferSource(); src.buffer = toBuffer(b); src.loop = true; const g = gain(0, to); src.connect(g); src.start(0, this.r.next() * b.length / SR); return { src, g, v: 0 }; };
     // car horn: two reed trumpets a minor third apart, buzzing
     const horn = gain(0, engBus), hf = filt('peaking', 1900, 1.4, horn, 9), hh = filt('highpass', 320, 0.7, hf), re = new Float32Array(20), im = new Float32Array(20); for (let i = 1; i < 20; i++) im[i] = 1 / i ** 0.55; const pw = ctx.createPeriodicWave(re, im); for (const f of [408, 489]) { const o = ctx.createOscillator(); o.setPeriodicWave(pw); o.frequency.value = f; o.connect(gain(0.32, hh)); o.start(); }
+    // truck horn: a rank of long trumpets blown by compressed air, low enough to feel, with its own echo down the street
+    const tg = gain(0, engBus); tg.connect(gain(0.9, street)); const th = filt('highpass', 55, 0.7, tg), tl = filt('lowpass', 3400, 0.7, th), tb = filt('peaking', 130, 0.8, tl, 7), tm = filt('peaking', 620, 1.1, tb, 6), ts = ctx.createWaveShaper(), tc = new Float32Array(1025); for (let i = 0; i < 1025; i++) tc[i] = Math.tanh(2.2 * (i / 512 - 1)); ts.curve = tc; ts.connect(tm);
+    const ar = new Float32Array(32), ai = new Float32Array(32); for (let i = 1; i < 32; i++) ai[i] = (i % 2 ? 1 : 0.8) / i ** 0.8; const tw = ctx.createPeriodicWave(ar, ai); const tones = [[87.3, 0.2], [116.5, 0.24], [117.3, 0.16], [146.8, 0.22], [174.6, 0.2], [175.7, 0.13], [233.1, 0.13]].map(([f, v]) => { const o = ctx.createOscillator(); o.setPeriodicWave(tw); o.frequency.value = f; o.connect(gain(v, ts)); o.start(); return { o, f }; });
     // radio: dashboard speaker with a torn-ish paper cone
     const radioLv = gain(0, music), rs = ctx.createWaveShaper(), rc = new Float32Array(1025); for (let i = 0; i < 1025; i++) { const x = i / 512 - 1; rc[i] = Math.tanh(1.8 * x + 0.12) - Math.tanh(0.12); } rs.curve = rc; const radioLp = filt('lowpass', 4300, 0.8, radioLv); rs.connect(radioLp); const rp = filt('peaking', 1350, 0.9, rs, 5), rh = filt('highpass', 230, 0.8, rp), radioIn = gain(0.62, rh);
-    this.g = { ctx, master, world, slow, sfx, ui, music, radioIn, radioLp, radioLv, engBus, cabin, engLp, dip, engRoom, room, street, roomOut, streetOut, horn,
+    this.g = { ctx, master, world, slow, sfx, ui, music, radioIn, radioLp, radioLv, engBus, cabin, engLp, dip, engRoom, room, street, roomOut, streetOut, horn, truck: { g: tg, tones, from: 0 },
       on: this.b.on.map(x => loop(x, engLow)), off: this.b.off.map(x => loop(x, engLow)), squeal: loop(this.b.squeal, engBus), asphalt: loop(this.b.asphalt, engBus), grass: loop(this.b.grass, engBus), rubble: loop(this.b.rubble, engBus), wind: loop(this.b.wind, world), scrape: loop(this.b.scrape, engBus), rattle: loop(this.b.rattle, engBus), roomTone: loop(this.b.roomTone, world) };
     if (this.radioWant) { this.radioWant = false; this.radio(true); } if (this.held) this.suspend(true); this.setTimeScale(this.scale);
   }
@@ -161,7 +164,12 @@ export class GameAudio {
   }
   scrape(v: number): void { const g = this.g; if (!g) return; v = clamp(ok(v), 0, 1); this.lv(g.scrape, v ** 1.2 * 0.42, 0.04); if (v > 0) this.to(g.scrape.src.playbackRate, 0.75 + v * 0.45, 0.06); }
   interior(v: number): void { const g = this.g; v = clamp(ok(v), 0, 1); if (!g || Math.abs(v - this.inside) < 0.01 && v !== 0) return; if (v === this.inside) return; this.inside = v; this.to(g.cabin.frequency, 16000 * (1 - v) + 2100 * v, 0.09); this.to(g.roomOut.gain, 0.72 * v, 0.08); this.to(g.streetOut.gain, 0.34 * (1 - v * 0.8), 0.12); this.to(g.engRoom.gain, 0.6 * v, 0.08); this.lv(g.roomTone, 0.05 * v, 0.2); }
-  horn(on: boolean): void { const g = this.g; if (g) this.to(g.horn.gain, on ? 0.42 : 0, on ? 0.008 : 0.025); }
+  horn(on: boolean, truck = false): void {
+    const g = this.g; if (!g) return; const T = g.truck, t = g.ctx.currentTime;
+    // The air needs a moment to build up and to run out, and the pitch goes with it. A tap still gives a proper blast.
+    if (on && truck) { T.from = t; T.g.gain.cancelScheduledValues(t); T.g.gain.setTargetAtTime(0.44, t, 0.035); for (const { o, f } of T.tones) { o.frequency.cancelScheduledValues(t); o.frequency.setValueAtTime(f * 0.94, t); o.frequency.setTargetAtTime(f, t, 0.05); } return; }
+    if (T.from) { const e = Math.max(t, T.from + 0.45); T.from = 0; T.g.gain.setTargetAtTime(0, e, 0.075); for (const { o, f } of T.tones) o.frequency.setTargetAtTime(f * 0.93, e, 0.14); } this.to(g.horn.gain, on ? 0.42 : 0, on ? 0.008 : 0.025);
+  }
 
   /* ---------- global ---------- */
   private get warp(): number { return 0.42 + 0.58 * this.scale; }

@@ -14,7 +14,7 @@ interface Range { v0: number; v1: number; i0: number; i1: number }
 export interface PartT { name: string; o: Range; g: Range; min: V3; max: V3 }
 export interface PaneT { name: string; part: number; r: Range; min: V3; max: V3; c: V3 }
 export interface WheelT { l: THREE.BufferGeometry; r: THREE.BufferGeometry }
-export interface Template { spec: CarSpec; opaque: Layer; glass: Layer; parts: PartT[]; panes: PaneT[]; wheel: WheelT; hulls: V3[][]; height: number; driver: THREE.BufferGeometry | null; /** coarse index lists: outline for shadows, body and wheel as seen from afar */ low?: { cast: THREE.BufferAttribute; castWheel: THREE.BufferAttribute[]; body: THREE.BufferGeometry; wheel: THREE.BufferGeometry[]; /** for a body with dents: no triangle spans two parts */ live: Uint32Array } }
+export interface Template { spec: CarSpec; opaque: Layer; glass: Layer; parts: PartT[]; panes: PaneT[]; wheel: WheelT; hulls: V3[][]; height: number; driver: THREE.BufferGeometry | null; tops?: Float32Array; /** coarse index lists: outline for shadows, body and wheel as seen from afar */ low?: { cast: THREE.BufferAttribute; castWheel: THREE.BufferAttribute[]; body: THREE.BufferGeometry; wheel: THREE.BufferGeometry[]; /** for a body with dents: no triangle spans two parts */ live: Uint32Array } }
 
 /** Same vertices, other index. */
 export const reindex = (g: THREE.BufferGeometry, index: THREE.BufferAttribute): THREE.BufferGeometry => { const r = new THREE.BufferGeometry(); for (const k in g.attributes) r.setAttribute(k, g.attributes[k]); r.setIndex(index); r.boundingSphere = g.boundingSphere; return r; };
@@ -83,6 +83,12 @@ for (const n of ['door', 'doorF', 'doorB']) { BREAK[n + 'L'] = { ajar: 0.4, off:
 /** Where falling and dragging debris marks the car behind the point of impact, so that the chase view tells the story too. */
 const DINGS: [V3, V3][] = [[[0.7, 0.72, -1.85], [-0.6, -0.2, 0.8]], [[-0.3, 1.4, -1.0], [0, -1, 0]], [[-0.84, 0.72, -1.2], [1, 0, 0.1]], [[0.15, 0.7, -1.95], [0, -0.1, 1]], [[-0.72, 0.62, -1.85], [0.6, 0, 0.8]], [[0.35, 1.4, -0.75], [0, -1, 0.1]], [[0.84, 0.66, -0.7], [-1, 0, 0]], [[-0.4, 0.45, -1.95], [0, 0.1, 1]], [[0.6, 1.3, -1.15], [-0.7, -0.7, 0]], [[-0.84, 0.7, 0.1], [1, 0, 0]]];
 
+/** Grid on which a tank presses a car down. */
+export const GX = 5, GZ = 10, /** what stays of a car when nothing more gives */ PRESSED = 0.3;
+const topsOf = (t: Template): Float32Array => t.tops ??= (() => {
+  const g = new Float32Array(GX * GZ), P = t.opaque.pos, s = t.spec, W = s.W + s.flare; for (let i = 0; i < P.length; i += 3) { const x = P[i], z = P[i + 2]; if (Math.abs(x) > W) continue; const k = Math.min(GX - 1, Math.floor((x + W) / (2 * W) * GX)) + GX * clamp(Math.floor((z - s.R) / (s.F - s.R) * GZ), 0, GZ - 1); if (P[i + 1] > g[k]) g[k] = P[i + 1]; }
+  for (let k = 0; k < g.length; k++) if (g[k] < 0.5) g[k] = Math.max(0.6, g[k - GX] ?? 0); return g;
+})();
 const DYN = ['position', 'normal', 'aDmg', 'aMat', 'aCol'];
 interface Live { t: Layer; geo: THREE.BufferGeometry; pos: Float32Array; nrm: Float32Array; dmg: Uint8Array; mat: Uint8Array; col: Uint8Array; idx: Uint32Array | Uint16Array; /** undamaged reference, moves with ajar parts */ rest: Float32Array; na: Float32Array; gn: Float32Array; stamp: Int32Array }
 const live = (t: Layer): Live => {
@@ -147,6 +153,23 @@ export class CarBody {
     });
   }
 
+  get tops() { return topsOf(this.t); }
+  private caps: Float32Array | null = null;
+  press(to: Float32Array) {
+    this.wake(); const s = this.t.spec, W = s.W + s.flare, was = this.caps ??= this.tops.slice(), f = new Float32Array(GX * GZ); let any = false; for (let k = 0; k < f.length; k++) { const n = Math.min(was[k], to[k]); f[k] = (n - 0.1) / (was[k] - 0.1); if (f[k] < 0.999) any = true; was[k] = n; } if (!any) return;
+    const at = (x: number, z: number) => { const u = clamp((x + W) / (2 * W) * GX - 0.5, 0, GX - 1.001), v = clamp((z - s.R) / (s.F - s.R) * GZ - 0.5, 0, GZ - 1.001), i = u | 0, j = v | 0, a = u - i, b = v - j, k = i + GX * j; return (f[k] * (1 - a) + f[k + 1] * a) * (1 - b) + (f[k + GX] * (1 - a) + f[k + GX + 1] * a) * b; };
+    for (const L of [this.o!, this.g!]) {
+      const { pos, rest, dmg } = L, { noise, weld } = L.t, list = this.touched!, st = ++this.stamp; let n = 0, lo = 1e9, hi = -1;
+      for (let i = 0; i < weld.length; i++) {
+        const j = i * 3, k = at(pos[j], pos[j + 2]); if (k > 0.998) continue; const q = 1 - k, n0 = noise[i * 2] - 0.5, n1 = noise[i * 2 + 1] - 0.5, up = Math.min(1, pos[j + 1] * 2), dx = pos[j] * 0.1 * q + n1 * 0.34 * q * up, dy = (pos[j + 1] - 0.1) * -q + n0 * 0.2 * q * up, dz = n0 * 0.3 * q * up;
+        for (const A of [pos, rest]) { A[j] += dx; A[j + 1] = Math.max(0.06, A[j + 1] + dy); A[j + 2] += dz; } if (L === this.o) { const e = i * 4; dmg[e] = Math.min(225, dmg[e] + q * 260 * (0.4 + noise[i * 2])); dmg[e + 1] = Math.min(150, dmg[e + 1] + q * 90); }
+        if (i < lo) lo = i; hi = i; const g = weld[i]; if (L.stamp[g] !== st) { L.stamp[g] = st; list[n++] = g; }
+      }
+      if (n) this.normals(L, { v0: lo, v1: hi + 1, i0: 0, i1: 0 }, lo, hi, list, n, st);
+    }
+    this.wheels.forEach(w => { const r = s.wheelR, i = w.position.x > 0 ? GX - 1 : 0, j = clamp(Math.floor((w.position.z - s.R) / (s.F - s.R) * GZ), 0, GZ - 1), k = Math.min(1, was[i + GX * j] / (2 * r)); if (k < 1) { w.rotation.x = 0; w.scale.set(1 + (1 - k) * 0.3, k, 1 + (1 - k) * 0.12); w.position.y = r * k; } });
+  }
+
   private deform(L: Live, opaque: boolean, p: V3, d: V3, strength: number, R: number) {
     const t = this.t, s = t.spec, { pos, rest, dmg } = L, { flex, noise, weld } = L.t, R2 = R * R, touched = this.touched!; const kr = s.wheelR + 0.028, x0 = s.track / 2 - s.wheelW / 2 - 0.03, x1 = s.track / 2 + s.wheelW / 2 + 0.03; const px = p[0], py = p[1], pz = p[2];
     for (let q = 0; q < t.parts.length; q++) {
@@ -202,7 +225,7 @@ export class CarBody {
   takeShattered(): V3[] { if (!this.shards.length) return []; const r = this.shards; this.shards = []; return r; }
 
   repair() {
-    this.damage = 0; this.ding = 0; this.paint.car.uDust.value = 0; this.hp.fill(0); this.state.fill(0); this.pane.fill(0); this.broken.clear(); this.loose = []; this.pending.length = 0; this.shards = []; this.setLights(...(this.lights as [boolean, boolean, boolean])); if (!this.o) return;
+    if (this.caps) { this.caps = null; for (const w of this.wheels) { w.scale.setScalar(1); w.position.y = this.t.spec.wheelR; } } this.damage = 0; this.ding = 0; this.paint.car.uDust.value = 0; this.hp.fill(0); this.state.fill(0); this.pane.fill(0); this.broken.clear(); this.loose = []; this.pending.length = 0; this.shards = []; this.setLights(...(this.lights as [boolean, boolean, boolean])); if (!this.o) return;
     for (const L of [this.o, this.g!]) { L.pos.set(L.t.pos); L.rest.set(L.t.pos); L.nrm.set(L.t.nrm); L.na.set(L.t.nrm); L.gn.set(L.t.gn); L.dmg.fill(0); L.mat.set(L.t.mat); L.col.set(L.t.col); L.idx.set(L.t.idx); for (const k of DYN) { const a = L.geo.attributes[k] as THREE.BufferAttribute; a.clearUpdateRanges(); a.needsUpdate = true; } L.geo.index!.clearUpdateRanges(); L.geo.index!.needsUpdate = true; } this.lowGeo!.index!.array.set(lowOf(this.t).live); this.lowGeo!.index!.needsUpdate = true;
   }
 }

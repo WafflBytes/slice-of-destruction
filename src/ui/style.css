@@ -169,3 +169,4 @@ html { font-size: clamp(12.5px, min(.8333vw, 1.4815vh), 26px); }
 .sight .lt { fill: none; stroke: rgba(34,26,21,.45); stroke-width: 4; } .sight .lp { fill: none; stroke: var(--mustard); stroke-width: 4; stroke-dasharray: 100 200; stroke-dashoffset: 100; } .sight.ready .lt, .sight.ready .lp { opacity: 0; }
 .gunmark { left: 0; top: 0; width: 1.7rem; height: 1.7rem; margin: -.85rem 0 0 -.85rem; will-change: transform; } .gunmark circle { fill: none; stroke: #ff5a35; stroke-width: 3.4; }
 .sod[data-screen=pause] .sight, .sod[data-screen=pause] .gunmark { visibility: hidden; }
+.loadbar { height: .62rem; margin-top: .4rem; padding: 2px; background: #2b2019; border-radius: .12rem; overflow: hidden; } .loadbar i { display: block; height: 100%; background: #4f9a5b; transform-origin: 0 50%; } .unloaded .loadbar i { background: var(--mustard); }

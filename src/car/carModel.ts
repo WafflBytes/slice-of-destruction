@@ -17,6 +17,10 @@ export interface CarModel {
   spec: { wheelBase: number; track: number; wheelRadius: number; wheelWidth: number; hubY: number; length: number; width: number; height: number; hulls: V3[][] };
   dent(p: V3, dir: V3, strength: number): void;
   damage: number;
+  /** Heights of an undamaged body over a GX x GZ grid, across then along from the rear right corner. */
+  readonly tops: Float32Array;
+  /** Squash the body under a grid of ceilings that only ever come down. */
+  press(caps: Float32Array): void;
   repair(): void;
   /** Fewer triangles, for a car in the distance. */
   far(on: boolean): void;

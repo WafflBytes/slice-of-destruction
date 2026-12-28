@@ -2,7 +2,6 @@
 import * as THREE from 'three';
 import type { V2, V3 } from '../core/math.ts';
 import { CASTER_LAYER } from '../fx/post/csm.ts';
-import { bakeDriver } from './people.ts';
 import { REG, type Region, ruv, TOMATO, TREG } from './parts/atlas.ts';
 import { at, Buf, cyl, extrude, latheX, NOUV, rbox, type Style, tube } from './parts/geo.ts';
 import { pizzaBox, signBox } from './parts/details.ts';
@@ -69,10 +68,9 @@ function turret(): Buf {
   // side artwork lies on the slanted cheeks
   for (const s of [1, -1]) { const a = O[1], c = O[2], mx = (a[0] + c[0]) / 2, mz = (a[1] + c[1]) / 2, k = 0.94; const dx = (c[0] - a[0]) / 2 * 0.95, dz = (c[1] - a[1]) / 2 * 0.95; decal(b, [s * mx * k, 0.42, mz * k - 0.015], s > 0 ? [dx * k, 0, dz * k] : [dx * k, 0, -dz * k], [-s * mx * 0.056, 0.2, 0], s > 0 ? TREG.turL : TREG.turR); }
   decal(b, [0, 0.42, -1.235], [-0.8, 0, 0], [0, 0.1, 0.035], TREG.check);
-  // glowing slice on two rails, commander's hatch with the driver looking out, loader's hatch
+  // glowing slice on two rails, two hatches, shut and nearly flush so that nothing sticks out to catch on things
   for (const z of [-0.12, 0.12]) b.geo(rbox(0.9, 0.03, 0.05, 0.01), at(0, 0.69, -0.72 + z), STEEL); const q = new Buf(); signBox(q, 0, 0); for (let i = 0; i < q.pos.length; i += 3) { q.pos[i] *= 1.35; q.pos[i + 1] = q.pos[i + 1] * 1.35 + 0.7; q.pos[i + 2] = q.pos[i + 2] * 1.35 - 0.72; } b.merge(q);
-  b.geo(cyl(0.33, 0.35, 0.1, 24, true), at(0.42, 0.71, -0.02), IRON); b.geo(cyl(0.3, 0.3, 0.01, 24), at(0.42, 0.68, -0.02), DARK); for (let i = 0; i < 7; i++) { const a = i / 7 * 6.283 + 0.2; b.geo(rbox(0.12, 0.07, 0.04, 0.01), at(0.42 + Math.sin(a) * 0.34, 0.76, -0.02 + Math.cos(a) * 0.34, 0, a), DARK); } b.geo(cyl(0.29, 0.29, 0.035, 24), at(0.42, 0.98, -0.36, Math.PI / 2 - 0.2), PAINT);
-  bakeDriver(b, at(0.42, 0.02, -0.02)); b.geo(cyl(0.3, 0.32, 0.05, 24), at(-0.45, 0.69, 0.02), { ...PAINT, cc: 0.8 }); b.geo(tube([[-0.55, 0.72, 0.1], [-0.55, 0.78, 0.1], [-0.35, 0.78, 0.1], [-0.35, 0.72, 0.1]], 0.012, 6, 10), null, STEEL);
+  for (const x of [0.42, -0.45]) { b.geo(cyl(0.33, 0.35, 0.03, 24), at(x, 0.685, 0), IRON); b.geo(cyl(0.28, 0.3, 0.025, 24), at(x, 0.71, 0), { ...PAINT, cc: 0.8 }); }
   // hot bag rack: boxes strapped on at the back
   b.geo(rbox(1.5, 0.04, 0.5, 0.01), at(0, 0.2, -1.5), IRON); for (const x of [-0.72, 0, 0.72]) b.geo(tube([[x, 0.2, -1.24], [x, 0.2, -1.74], [x, 0.5, -1.74]], 0.016, 6, 8), null, IRON); b.geo(tube([[-0.72, 0.5, -1.74], [0.72, 0.5, -1.74]], 0.016, 6, 2), null, IRON);
   [[-0.47, 6, 0.05], [0, 7, -0.08], [0.47, 5, 0.03]].forEach(([x, n, a]) => { for (let i = 0; i < n; i++) pizzaBox(b, at(x + Math.sin(i * 2.1 + x) * 0.012, 0.25 + i * 0.054, -1.49 + Math.cos(i * 1.7) * 0.01, 0, a + Math.sin(i * 3.3) * 0.05)); });

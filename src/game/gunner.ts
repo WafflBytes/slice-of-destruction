@@ -7,7 +7,7 @@ import { type V3, clamp } from '../core/math.ts';
 import type { FX } from '../core/iface.ts';
 import type { Cars } from './cars.ts';
 
-const SPEED = 95, G = 9.81, /** s */ LOAD = 1.6, RANGE = 160, wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+const SPEED = 95, G = 9.81, /** s */ LOAD = 3, RANGE = 160, wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const ray = (yaw: number, pitch: number): V3 => [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
 interface Shell { p: V3; v: V3; t: number; mesh: THREE.Object3D }
 

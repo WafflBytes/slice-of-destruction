@@ -8,6 +8,10 @@ import { Chassis, type DriveInput, type Ground, type Surface, type VehicleSpec }
 export const GEAR = { half: 1.2, wheels: [-1.56, -0.78, 0, 0.78, 1.56], r: 0.35, belt: 0.055, hub: 0.405, sprocket: [-2.3, 0.74, 0.3] as V3, idler: [2.3, 0.74, 0.27] as V3, rollers: [[-1.1, 0.93, 0.1], [0, 0.95, 0.1], [1.1, 0.93, 0.1]] as V3[], width: 0.46 };
 const TOP = 13, BOOST = 18, REVERSE = 7, /** rad/s at full lock */ TURN = 1.55, N = GEAR.wheels.length;
 
+/** Side view of what a car gets under: [z, y] from the back to the front. */
+const BELT = [[-2.63, 0.74], [-2.36, 0.44], [-1.62, 0], [1.62, 0], [2.36, 0.44], [2.63, 0.74]], BELLY = [[-2.5, 1.12], [-2.3, 0.6], [-1.9, 0.46], [1.5, 0.46], [2.4, 0.86], [2.55, 1.12]];
+const along = (P: number[][], z: number) => { for (let i = 1; i < P.length; i++) { const a = P[i - 1], b = P[i]; if (z >= a[0] && z <= b[0]) return a[1] + (b[1] - a[1]) * (z - a[0]) / (b[0] - a[0]); } return Infinity; };
+
 /**
  * Tracked vehicle. Each track runs at its own speed and that is the only thing that steers: the slower one is what the tank
  * turns around. Jolt supplies suspension and track grip through rows of road wheels whose spin is dictated by their track.
@@ -40,8 +44,13 @@ export class Tank extends Chassis {
   /** The hull clears its own path: whatever stands in front of thirty tonnes gives way even at walking pace. */
   ramBoxes(_push: number, _dir = 1): RamBox[] {
     const s = this.spec, d = Math.abs(this.demand), lean = d > 0.5 ? 0.12 : 0, dir = Math.sign(this.demand) || 1; const base = { ax: this.right, ay: this.up, az: this.fwd, v: this.vel, w: this.ang, com: this.comW(), mass: this.mass, push: Math.min(3, d * 0.6) };
-    return [{ ...base, p: this.world([0, 0.98, dir * lean]), half: [s.width / 2 + 0.03, 0.6, s.length / 2 + 0.05 + lean] }, { ...base, p: this.world([0, 1.95, -0.1]), half: [1.05, 0.45, 1.6] }];
+    return [{ ...base, p: this.world([0, 0.98, dir * lean]), half: [s.width / 2 + 0.03, 0.6, s.length / 2 + 0.05 + lean] }, { ...base, p: this.world([0, 1.95, -0.1]), half: [1.05, 0.45, 1.6] }, /* the slice on the roof, wherever the turret points */ { ...base, p: this.world([0, 2.55, 0]), half: [0.7, 0.3, 0.75] }];
   }
+
+  /** Height of the lowest metal above a point under the tank, tank space: a track inside its band, the belly between them, nothing outside. */
+  underside(x: number, z: number): number { const a = Math.abs(x); return a > 1.47 ? Infinity : along(a > 0.9 ? BELT : BELLY, z); }
+  /** Velocity of a world point fixed to the hull. */
+  velAt(p: V3): V3 { const c = this.comW(), w = this.ang, x = p[0] - c[0], y = p[1] - c[1], z = p[2] - c[2]; return [this.vel[0] + w[1] * z - w[2] * y, this.vel[1] + w[2] * x - w[0] * z, this.vel[2] + w[0] * y - w[1] * x]; }
 
   update(inp: DriveInput, dt: number) {
     this.mark(); const sp = this.speed, w = this.ang, up = this.up, hw = GEAR.half; const yaw = w[0] * up[0] + w[1] * up[1] + w[2] * up[2];
