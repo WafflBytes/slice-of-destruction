@@ -24,7 +24,8 @@ export class Vehicle {
     const J = ph.J; const kids = spec.hulls.map(h => ({ shape: ph.hull(h, 300), p: [0, 0, 0] as V3 })); const comp = ph.compound(kids);
     const c0 = comp.GetCenterOfMass(); const com: V3 = [0, spec.wheelRadius + 0.16, 0.08]; // low and slightly forward: hard to roll, easy to slide
     const off = new J.Vec3(com[0] - c0.GetX(), com[1] - c0.GetY(), com[2] - c0.GetZ()); const sh = new J.OffsetCenterOfMassShape(comp, off); sh.AddRef(); this.com = com;
-    this.body = ph.body(sh, at, [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)], true, Layer.Car, { mass: this.mass, friction: 0.25, restitution: 0.08, linDamp: 0.02, angDamp: 0.35, ccd: true, maxAng: 9 });
+    this.body = ph.body(sh, at, [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)], true, Layer.Car, { mass: this.mass, friction: 0.25, restitution: 0.08, linDamp: 0.02, angDamp: 0.35, maxAng: 9 });
+    // No continuous collision for the car: Jolt would stop it for a step at every splinter it touches while its speed stays, so it stuck and then shot ahead.
     this.body.SetAllowSleeping(false); ph.heavy = J.getPointer(this.body); this.bp = ph.bodyPtr(this.body); this.mp = ph.motionPtr(this.body);
     const vs = new J.VehicleConstraintSettings(); vs.mMaxPitchRollAngle = Math.PI; vs.mWheels.clear();
     const smin = 0.08, smax = 0.34; this.restLen = 0.2; const wb = spec.wheelBase / 2, tr = spec.track / 2;
