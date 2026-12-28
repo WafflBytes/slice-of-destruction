@@ -161,3 +161,11 @@ html { font-size: clamp(12.5px, min(.8333vw, 1.4815vh), 26px); }
 @media (prefers-reduced-motion: no-preference) { .ln.p:not(.now) { animation: tick .07s steps(2) both; } @keyframes tick { from { transform: translateY(.9rem); } } .ln.p:not(.now) .stamp { animation: thump .2s cubic-bezier(.5,0,.9,.6) both; } @keyframes thump { from { transform: translate(-50%, -50%) rotate(-14deg) scale(2.3); opacity: 0; } } }
 @media (prefers-reduced-motion: reduce) { .sod *, .sod *::before { transition-duration: 0s !important; animation: none !important; } }
 .sod[data-screen=pause] .prompt, .sod[data-screen=pause] .pin, .sod[data-screen=pause] .arrow, .sod[data-screen=pause] .combo, .sod[data-screen=pause] .pops, .sod[data-screen=pause] .toasts { visibility: hidden; }
+
+/* ---------------- rampage: gun sight ---------------- */
+.sight, .gunmark { position: absolute; visibility: hidden; pointer-events: none; } .sight.show, .gunmark.show { visibility: visible; }
+.sight { left: 50%; top: 50%; width: 5rem; height: 5rem; margin: -2.5rem 0 0 -2.5rem; } .sight.zoom { width: 7.5rem; height: 7.5rem; margin: -3.75rem 0 0 -3.75rem; }
+.sight svg, .gunmark svg { display: block; width: 100%; height: 100%; filter: drop-shadow(0 0 1.5px rgba(20,12,4,.95)); } .sight path { stroke: var(--cream); stroke-width: 2.6; } .sight .dot { fill: var(--cream); }
+.sight .lt { fill: none; stroke: rgba(34,26,21,.45); stroke-width: 4; } .sight .lp { fill: none; stroke: var(--mustard); stroke-width: 4; stroke-dasharray: 100 200; stroke-dashoffset: 100; } .sight.ready .lt, .sight.ready .lp { opacity: 0; }
+.gunmark { left: 0; top: 0; width: 1.7rem; height: 1.7rem; margin: -.85rem 0 0 -.85rem; will-change: transform; } .gunmark circle { fill: none; stroke: #ff5a35; stroke-width: 3.4; }
+.sod[data-screen=pause] .sight, .sod[data-screen=pause] .gunmark { visibility: hidden; }

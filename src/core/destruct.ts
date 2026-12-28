@@ -46,6 +46,7 @@ export class Destruction {
   private cells = new Map<number, Structure[]>(); private shapes = new Map<Blueprint, any[]>();
   private step = 0; private stamp: Uint32Array; private stampN = 0; private budget = 0; private dirtyList = new Set<Structure>();
   private loadedSet = new Set<Structure>(); private maxR = 0;
+  /** Weak computer: shells grind small pieces to dust and rubble comes to rest sooner, since moving rubble is what costs time. */ light = false;
   stats = { actors: 0, awake: 0, statics: 0, solves: 0, bodies: 0 };
   maxActors = 14000;
   /** Top of the ground or foundation slab at a world point. */
@@ -86,13 +87,21 @@ export class Destruction {
   /** Rough hull volume: prisms and boxes dominate, so mass / density is close enough. */
   private hullVol(_h: V3[], m: V3) { return Math.max(8 * m[0] * m[1] * m[2] * 0.75, 1e-5); }
 
-  stream(x: number, z: number, speed: number) {
-    this.eye = [x, 0, z]; let quota = 260; const t0 = performance.now(); const R = 14 + speed * 1.3;
+  /** aim = a second place that is about to be hit from afar. */
+  stream(x: number, z: number, speed: number, aim?: { x: number; z: number } | null) {
+    this.eye = [x, 0, z]; const quota = this.load(x, z, speed, 260, performance.now()); if (aim && quota > 0) this.load(aim.x, aim.z, 0, quota, performance.now(), 3);
+    if (this.step % 30 === 0) for (const s of this.loadedSet) {
+      if (Math.hypot(s.x - x, s.z - z) < s.bp.radius + 70 || s.lastHit > this.step - 600 || aim && Math.hypot(s.x - aim.x, s.z - aim.z) < s.bp.radius + 12) continue;
+      if (s.broken && this.stats.statics < 50000) continue; // its rubble still lies on these floors
+      for (const b of s.bodies!) if (b) { this.ph.remove(b); this.stats.statics--; } s.bodies = null; s.loaded = false; this.loadedSet.delete(s);
+    }
+  }
+  private load(x: number, z: number, speed: number, quota: number, t0: number, R = 14 + speed * 1.3) {
     this.near(x, z, R, s => {
       if (s.loaded) return; if (!s.bodies) { s.bodies = new Array(s.bp.pieces.length).fill(null); s.cursor = 0; this.loadedSet.add(s); }
       const n = s.bp.pieces.length; const qy = Math.sin(s.yaw / 2), qw = Math.cos(s.yaw / 2);
       // A house that is still a while away may take several steps, so that approaching a street does not make the picture stutter.
-      const wait = Math.hypot(s.x - x, s.z - z) - s.bp.radius > 5 + speed * 0.6;
+      const wait = R < 14 || Math.hypot(s.x - x, s.z - z) - s.bp.radius > 5 + speed * 0.6;
       while (s.cursor < n && quota > 0) {
         if (wait && s.cursor % 16 === 0 && performance.now() - t0 > 2.5) return;
         const i = s.cursor++; const p = s.bp.pieces[i]; if (p.ghost || p.mat === Mat.Foliage || this.state[s.base + i] !== ATT) continue;
@@ -101,11 +110,7 @@ export class Destruction {
       }
       if (s.cursor >= n) s.loaded = true;
     });
-    if (this.step % 30 === 0) for (const s of this.loadedSet) {
-      if (Math.hypot(s.x - x, s.z - z) < s.bp.radius + 70 || s.lastHit > this.step - 600) continue;
-      if (s.broken && this.stats.statics < 50000) continue; // its rubble still lies on these floors
-      for (const b of s.bodies!) if (b) { this.ph.remove(b); this.stats.statics--; } s.bodies = null; s.loaded = false; this.loadedSet.delete(s);
-    }
+    return quota;
   }
 
   /** Does a standing wall of `s` (not furniture) cross the straight line between two world points at body height? */
@@ -117,6 +122,26 @@ export class Destruction {
     });
     return hit;
   }
+
+  /** Distance along a straight line to the first thing that stops a shell: standing pieces or heavy rubble, not leaves or glass. Infinity = nothing. Panes on the way are passed to onGlass. */
+  trace(p: V3, dir: V3, len: number, rubble = 25, onGlass?: (s: Structure, i: number) => void): number {
+    const inv = dir.map(d => 1 / (Math.abs(d) < 1e-9 ? 1e-9 : d)); let best = Infinity; const h = this.ph.heap;
+    for (const a of this.actors) { if (a.dead || !a.body || a.mass < rubble || a.mat === Mat.Foliage) continue; const B = a.bp; let t0 = 0, t1 = Math.min(best, len); for (let k = 0; k < 3; k++) { const u = (h[B + 8 + k] - p[k]) * inv[k], v = (h[B + 12 + k] - p[k]) * inv[k]; t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v)); if (t0 > t1) break; } if (t0 <= t1) best = t0; }
+    const STEP = 4; for (let d = 0; d < Math.min(len, best); d += STEP) {
+      const l = Math.min(STEP, len - d), m = d + l / 2; let found = Infinity;
+      this.near(p[0] + dir[0] * m, p[2] + dir[2] * m, l / 2 + 0.1, s => {
+        const o: V3 = [s.lx(p[0], p[2]), p[1], s.lz(p[0], p[2])], q: V3 = [s.c * dir[0] - s.s * dir[2], dir[1], s.s * dir[0] + s.c * dir[2]], a = q.map((v, k) => o[k] + v * d), b = q.map((v, k) => o[k] + v * (d + l));
+        this.query(s, Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.min(a[2], b[2]), Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.max(a[2], b[2]), i => {
+          const P = s.bp.pieces[i]; if (P.ghost || P.mat === Mat.Foliage) return; let t0 = d, t1 = d + l; for (let k = 0; k < 3; k++) { const e = Math.abs(q[k]) < 1e-9 ? 1e-9 : q[k], u = (P.min[k] - o[k]) / e, v = (P.max[k] - o[k]) / e; t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v)); if (t0 > t1) return; }
+          if (P.mat === Mat.Glass) { onGlass?.(s, i); return; } found = Math.min(found, t0);
+        });
+      });
+      if (found < Infinity) { best = Math.min(best, found); break; }
+    }
+    return best <= len ? best : Infinity;
+  }
+  /** Smash a single pane. */
+  shatter(s: Structure, i: number, v: V3) { if (this.state[s.base + i] === ATT) this.knock(s, i, v, [0, 0, 0], true, 10); }
 
   /* ------------------------------ breaking ------------------------------ */
   private healthOf(s: Structure) { return s.health ??= new Float32Array(s.bp.graph.bondA.length).fill(1); }
@@ -130,7 +155,7 @@ export class Destruction {
   private hide(s: Structure, i: number) { const g = s.base + i, d = this.sr.data; this.state[g] = GONE; this.actorOf[g] = null; this.sr.set(g, d[g * 8], d[g * 8 + 1], d[g * 8 + 2], 0, 0, 0, 0, 1); }
 
   /** Knock one attached piece out with a velocity. */
-  private knock(s: Structure, i: number, v: V3, w: V3, byCar: boolean, energy: number) {
+  private knock(s: Structure, i: number, v: V3, w: V3, byCar: boolean, energy: number, dust = false) {
     const p = s.bp.pieces[i], m = MATS[p.mat]; const x = s.wx(p.c[0], p.c[2]), y = p.c[1], z = s.wz(p.c[0], p.c[2]);
     this.detach(s, i); const val = s.bp.value * p.mass / s.totalMass; this.ev.onBreak(p.mat, x, y, z, energy, byCar, val, s, i);
     const sp = Math.hypot(v[0], v[1], v[2]); const area = Math.min(1.5, p.size);
@@ -138,7 +163,7 @@ export class Destruction {
     if (m.dust > 0.2 && Math.random() < 0.55) this.fx.dust(x, y, z, v[0] * 0.25, 0.2, v[2] * 0.25, 0.35 + area * 0.4, m.dust * 0.7, m.dustColor[0], m.dustColor[1], m.dustColor[2]);
     if (p.mat === Mat.Glass) { this.hide(s, i); return; }
     // Hard hits pulverise brittle sheets instead of leaving perfect tiles.
-    if (m.shatter > 0 && sp > m.shatter && Math.random() < 0.55) { this.fx.chips(m.chip, x, y, z, v[0] * 0.6, v[1], v[2] * 0.6, 7, 2.2); this.hide(s, i); return; }
+    if (m.shatter > 0 && sp > m.shatter && Math.random() < 0.55 || dust) { this.fx.chips(m.chip, x, y, z, v[0] * 0.6, v[1], v[2] * 0.6, 7, 2.2); this.hide(s, i); return; }
     this.spawn(s, [i], [x, y, z], [0, Math.sin(s.yaw / 2), 0, Math.cos(s.yaw / 2)], v, w);
   }
 
@@ -234,19 +259,19 @@ export class Destruction {
   /**
    * Rubble under the car gets ground down, so 1.3 tonnes do not end up beached on a few bricks. toLocal maps world to car space.
    * `drive` is the signed throttle: leaning on it while stuck works the jam loose, first under the car, then ahead of it.
-   * Returns how jammed the car is, 0..1.
+   * Returns how jammed the car is, 0..1. heavy = a tank: longer, and little of what it rolls over stays whole.
    */
-  crush(x: number, z: number, toLocal: (p: V3) => V3, hw: number, hl: number, speed: number, drive = 0): number {
+  crush(x: number, z: number, toLocal: (p: V3) => V3, hw: number, hl: number, speed: number, drive = 0, heavy = false): number {
     const on = Math.abs(drive) > 0.4; this.jam = on && speed < 3 ? Math.min(1, this.jam + 1 / 40) : Math.max(0, this.jam - 1 / 15); const jam = this.jam;
-    if (speed > 0.3 || on) this.thaw(x, 0.6, z, 2.6 + speed * 0.05); if (this.step % 3 || (speed < 0.4 && !on)) return jam; let n = 0; const top = 0.5 + jam * 0.9, ahead = jam * 0.8, dir = Math.sign(drive) || 1; const h = this.ph.heap; const o = toLocal([x + 1, 0, z]), o0 = toLocal([x, 0, z]), ax = Math.min(1, Math.abs(o[0] - o0[0])), az = Math.min(1, Math.abs(o[2] - o0[2]));
+    if (speed > 0.3 || on) this.thaw(x, 0.6, z, (heavy ? hl + 0.4 : 2.6) + speed * 0.05); if (!heavy && this.step % 3 || (speed < 0.4 && !on)) return jam; let n = 0; const reach = heavy ? hl + 0.8 : 3.4, most = heavy ? 16 : 5; const low = heavy ? 0.8 : 0.5, top = low + jam * 0.9, ahead = jam * 0.8 + (heavy ? 0.25 + speed * 0.05 : 0), dir = Math.sign(drive) || 1; const h = this.ph.heap; const o = toLocal([x + 1, 0, z]), o0 = toLocal([x, 0, z]), ax = Math.min(1, Math.abs(o[0] - o0[0])), az = Math.min(1, Math.abs(o[2] - o0[2]));
     for (const a of this.actors) {
-      if (a.dead || !a.body || n > 5 + jam * 10) continue; if (Math.abs(a.cur[0] - x) > 3.4 + a.r || Math.abs(a.cur[2] - z) > 3.4 + a.r) continue; // The bounding box decides, not the centre: a long slab can pin the car while its middle is well outside.
+      if (a.dead || !a.body || n > most + jam * 10) continue; if (Math.abs(a.cur[0] - x) > reach + a.r || Math.abs(a.cur[2] - z) > reach + a.r) continue; // The bounding box decides, not the centre: a long slab can pin the car while its middle is well outside.
       const B = a.bp, cx = (h[B + 8] + h[B + 12]) / 2, cy = (h[B + 9] + h[B + 13]) / 2, cz = (h[B + 10] + h[B + 14]) / 2, ex = (h[B + 12] - h[B + 8]) * 0.42, ey = (h[B + 13] - h[B + 9]) * 0.42, ez = (h[B + 14] - h[B + 10]) * 0.42; const l = toLocal([cx, cy, cz]);
-      const wx = ax * ex + az * ez, wz = az * ex + ax * ez; if (Math.abs(l[0]) - wx > hw + jam * 0.2 || l[2] * dir - wz > hl + ahead || l[2] * dir + wz < -hl || l[1] - ey > top) { if (a.layer === Layer.Ghost) { a.layer = Layer.Small; this.ph.setLayer(a.body, Layer.Small); } continue; }
-      const m = MATS[a.mat]; if (a.n > 1) { if (Math.random() < 0.3 + jam * 0.4) this.split(a, [0, 6 + jam * 10, 0], 6 + jam * 10, [0, 0, 0]); n++; continue; }
-      if (m.brittle >= 0.75 && a.mass > 2 && l[1] < 0.5 && Math.random() < 0.5) { n++; this.fx.chips(m.chip, a.cur[0], a.cur[1], a.cur[2], 0, 0.6, 0, 8, 1.8); this.fx.dust(a.cur[0], a.cur[1], a.cur[2], 0, 0.3, 0, 0.5, m.dust * 0.5, m.dustColor[0], m.dustColor[1], m.dustColor[2]); this.ev.onBreak(a.mat, a.cur[0], a.cur[1], a.cur[2], 60, true, 0, a.st, a.pieces[0]); this.hide(a.st, a.pieces[0]); this.kill(a); }
+      const wx = ax * ex + az * ez, wz = az * ex + ax * ez; if (Math.abs(l[0]) - wx > hw + jam * 0.2 || l[2] * dir - wz > hl + ahead || l[2] * dir + wz < -hl || l[1] - ey > (heavy ? 1.9 : top)) { if (a.layer === Layer.Ghost) { a.layer = Layer.Small; this.ph.setLayer(a.body, Layer.Small); } continue; }
+      const m = MATS[a.mat]; if (a.n > 1) { if (heavy) this.split(a, [0, 16, 0], 16, [0, 0, 0]); else if (Math.random() < 0.3 + jam * 0.4) this.split(a, [0, 6 + jam * 10, 0], 6 + jam * 10, [0, 0, 0]); n++; continue; }
+      if (m.brittle >= (heavy ? 0.4 : 0.75) && a.mass > 2 && l[1] < low && Math.random() < 0.5) { n++; this.fx.chips(m.chip, a.cur[0], a.cur[1], a.cur[2], 0, 0.6, 0, 8, 1.8); this.fx.dust(a.cur[0], a.cur[1], a.cur[2], 0, 0.3, 0, 0.5, m.dust * 0.5, m.dustColor[0], m.dustColor[1], m.dustColor[2]); this.ev.onBreak(a.mat, a.cur[0], a.cur[1], a.cur[2], 60, true, 0, a.st, a.pieces[0]); this.hide(a.st, a.pieces[0]); this.kill(a); }
       else if (jam > 0.5 && a.layer !== Layer.Ghost) { n++; a.layer = Layer.Ghost; this.ph.setLayer(a.body, Layer.Ghost); }
-      else if (a.layer === Layer.Big && l[1] < 0.5) { n++; a.layer = Layer.Small; this.ph.setLayer(a.body, Layer.Small); }
+      else if (a.layer === Layer.Big && l[1] < low) { n++; a.layer = Layer.Small; this.ph.setLayer(a.body, Layer.Small); }
     }
     return jam;
   }
@@ -272,7 +297,7 @@ export class Destruction {
       hit.sort((a, b) => a.d - b.d);
       for (const { i, d } of hit) {
         const p = s.bp.pieces[i]; const k = 1 - d / R; const P = power * k * k * 1000;
-        if (n < 420 && P > p.toughness * rnd(0.6, 2) && this.state[s.base + i] === ATT) { n++; const wx = s.wx(p.c[0], p.c[2]) - x, wy = p.c[1] - y + 0.6, wz = s.wz(p.c[0], p.c[2]) - z, l = Math.hypot(wx, wy, wz) || 1, v = Math.min(22, 4 + 26 * k * Math.min(1, 30 / (p.mass + 8))) * rnd(0.6, 1.1); this.knock(s, i, [wx / l * v, wy / l * v, wz / l * v], [rnd(-9, 9), rnd(-9, 9), rnd(-9, 9)], true, p.toughness); }
+        if (n < 420 && P > p.toughness * rnd(0.6, 2) && this.state[s.base + i] === ATT) { n++; const wx = s.wx(p.c[0], p.c[2]) - x, wy = p.c[1] - y + 0.6, wz = s.wz(p.c[0], p.c[2]) - z, l = Math.hypot(wx, wy, wz) || 1, v = Math.min(22, 4 + 26 * k * Math.min(1, 30 / (p.mass + 8))) * rnd(0.6, 1.1); this.knock(s, i, [wx / l * v, wy / l * v, wz / l * v], [rnd(-9, 9), rnd(-9, 9), rnd(-9, 9)], true, p.toughness, this.light && p.mass < 6 + 14 * k && Math.random() < 0.35 + k * 0.6); }
       }
       this.shock(s, lx, y, lz, R * 1.15, 1);
     });
@@ -364,7 +389,7 @@ export class Destruction {
   }
   /** After the physics step: read poses, find impacts, split and shatter. */
   postStep() {
-    const h = this.ph.heap; /* far rubble settles sooner when much is moving */ const busy = this.stats.awake > 450; const hit: { a: Actor; d: V3; dv: number; pre: V3 }[] = []; let awake = 0; this.dustT += FIXED_DT; const puff = this.dustT > 0.08; if (puff) this.dustT = 0;
+    const h = this.ph.heap; /* far rubble settles sooner when much is moving */ const busy = this.stats.awake > (this.light ? 180 : 450), near = this.light ? 64 : 625; const hit: { a: Actor; d: V3; dv: number; pre: V3 }[] = []; let awake = 0; this.dustT += FIXED_DT; const puff = this.dustT > 0.08; if (puff) this.dustT = 0;
     for (const a of this.actors) {
       if (a.dead || !a.body) continue; const act = this.ph.isActive(a.body, a.mp);
       if (!act) { if (!a.asleep) { a.asleep = true; a.prev.set(a.cur); this.readPose(a, a.cur); a.prev.set(a.cur); a.settled = false; a.v[0] = a.v[1] = a.v[2] = 0; } continue; }
@@ -372,7 +397,7 @@ export class Destruction {
       const vx = h[a.mp], vy = h[a.mp + 1], vz = h[a.mp + 2]; const dx = vx - a.v[0], dy = vy - a.v[1] + GRAVITY * FIXED_DT, dz = vz - a.v[2]; const dv = Math.sqrt(dx * dx + dy * dy + dz * dz);
       if (dv > 1.6 && a.age > 0.04) hit.push({ a, d: [dx, dy, dz], dv, pre: [a.v[0], a.v[1], a.v[2]] });
       a.v[0] = vx; a.v[1] = vy; a.v[2] = vz;
-      const v2 = vx * vx + vy * vy + vz * vz; const far = busy && (a.cur[0] - this.eye[0]) ** 2 + (a.cur[2] - this.eye[2]) ** 2 > 625;
+      const v2 = vx * vx + vy * vy + vz * vz; const far = busy && (a.cur[0] - this.eye[0]) ** 2 + (a.cur[2] - this.eye[2]) ** 2 > near;
       if (a.calm) { if (v2 > 4) { a.calm = false; a.since = a.age; this.ph.uncalm(a.body, a.mat === Mat.Foliage); } } else if (a.age - a.since > (far ? 0.8 : 1.6) && v2 < 1.2) { a.calm = true; this.ph.calm(a.body); }
       // One restless plank keeps a whole pile awake, so pieces at rest are pinned until something disturbs them.
       if (vx * vx + vy * vy + vz * vz < 0.006 && h[a.mp + 4] ** 2 + h[a.mp + 5] ** 2 + h[a.mp + 6] ** 2 < 0.03) { if (++a.still > (far ? 10 : 28)) { a.frozen = true; a.still = 0; this.ph.freeze(a.body); } } else a.still = 0;

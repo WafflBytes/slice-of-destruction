@@ -21,6 +21,7 @@ export const structUniforms = {
   uNrm: { value: null as THREE.Texture | null },
   /** Car centre in view space, w = strength 0..1; everything between the camera and the car is dithered away. */
   uCut: { value: new THREE.Vector4(0, 0, -10, 0) },
+  /** Width of the hole cut for the view, 1 = a car. */ uCutR: { value: 1 },
   uTime: { value: 0 },
   uWind: { value: 1 },
   /** brightness of Tex.Glow faces */
@@ -46,14 +47,14 @@ vSuv = uv; vLayer = aInfo.x; vAo = aInfo.z / 255.0; vInside = mod(aInfo.w, 2.0) 
 vTint = aInfo.y < 0.5 ? vec3(1.0) : texelFetch(uPal, ivec2(int(aInfo.y + 0.5), int(aInst.y + 0.5)), 0).rgb;
 `;
 const FRAG_PARS = /* glsl */`
-uniform highp sampler2DArray uAlb; uniform highp sampler2DArray uNrm; uniform vec4 uCut; uniform float uGlow;
+uniform highp sampler2DArray uAlb; uniform highp sampler2DArray uNrm; uniform vec4 uCut; uniform float uCutR; uniform float uGlow;
 uniform float uMetal[${Tex.Count}];
 varying vec2 vSuv; flat varying float vLayer; varying vec3 vTint; varying float vAo; varying float vInside; varying float vDusty; varying float vGlow;
 float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 vec4 sAlb; vec4 sNrm;
 /** 0 on pixels in the fading rim of the cutaway: written to alpha, which tells the combine pass to blur the dots there into a smooth fade. */ float cutRim = 1.0;
 void cutaway(vec3 P){ if (uCut.w <= 0.0) return; float d2 = dot(uCut.xyz, uCut.xyz); float t = dot(P, uCut.xyz) / d2; float edge = 1.0 - 1.1 / sqrt(d2);
-  if (t > edge) return; float r = length(P - uCut.xyz * t); float R = mix(1.1, 2.5, clamp(t, 0.0, 1.0));
+  if (t > edge) return; float r = length(P - uCut.xyz * t); float R = mix(1.1, 2.5, clamp(t, 0.0, 1.0)) * uCutR;
   float k = (1.0 - smoothstep(R * 0.74, R, r)) * (1.0 - smoothstep(edge - 0.08, edge, t)) * smoothstep(-0.55, -0.35, dot(P - uCut.xyz, viewMatrix[1].xyz)) * uCut.w; // the last factor keeps floors: they never hide the car
   if (ign(gl_FragCoord.xy) < k) discard; if (k > 0.0) cutRim = 0.0; }
 `;

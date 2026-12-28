@@ -83,6 +83,9 @@ export function pizza(slices = 8): string {
 
 /** The delivery car from the side, facing right, with a roof sign. */
 export const CAR_PATH = 'M6 41C4 30 8 25 17 23L27 21C33 9 40 5 52 5L74 5C86 5 93 11 101 21L116 24C124 26 127 31 126 41C126 44 124 45 121 45L112 45A11 11 0 0 0 90 45L42 45A11 11 0 0 0 20 45L10 45C7 45 6 44 6 41Z';
+/** The armoured delivery vehicle, facing right. */
+const TANK_PATH = 'M4 34L8 25L38 24L42 9L48 7L51 -3L69 -3L72 7L80 8L85 13L129 12L129 17L86 18L89 24L117 25L128 34L121 48L110 53L22 53L10 48Z';
+export const tank = () => svg('0 -8 132 66', `<defs><clipPath id="carfill"><rect class="lvl" x="0" y="-8" width="132" height="70"/></clipPath></defs><g class="ghost"><path d="${TANK_PATH}"/></g><g class="ink" clip-path="url(#carfill)"><path d="${TANK_PATH}"/></g>${[24, 41, 58, 75, 92, 109].map(x => `<circle class="glass" cx="${x}" cy="43" r="6.2"/>`).join('')}<path class="glass" d="M53 0L67 0L61 6L59 6Z"/>`, 'car');
 export const car = () => svg('0 -8 132 66', `<defs><clipPath id="carfill"><rect class="lvl" x="0" y="-8" width="132" height="70"/></clipPath></defs><g class="ghost"><path d="${CAR_PATH}"/><path d="M50 4L54 -6L78 -6L74 4Z"/><circle cx="31" cy="46" r="8.5"/><circle cx="101" cy="46" r="8.5"/></g>
   <g class="ink" clip-path="url(#carfill)"><path d="${CAR_PATH}"/><path d="M50 4L54 -6L78 -6L74 4Z"/><circle cx="31" cy="46" r="8.5"/><circle cx="101" cy="46" r="8.5"/></g><path class="glass" d="M34 20C38 12 43 10 50 10L58 10L58 20ZM63 10L73 10C81 10 86 14 91 20L63 20Z"/><g class="cracks"><path d="M12 30L22 34L18 39L30 37"/><path d="M70 6L66 14L74 18L69 26L78 33"/><path d="M118 26L108 31L113 37L100 35L95 41"/><path d="M44 22L50 29L43 34L52 41"/></g>`, 'car');
 

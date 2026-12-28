@@ -8,7 +8,7 @@ import { DRIVE_X, GAS, HOUSE_SETBACK, LOT_D, LOT_W, type Lot, PARK, PIZZERIA, RO
 import { PROP_VARIANTS, type PropKind, type PropModel, buildProp } from '../world/props.ts';
 import { Slabs } from './slabs.ts';
 
-export interface Home { lot: Lot; model: HouseModel; st: Structure; x: number; z: number; yaw: number; crossed: boolean }
+export interface Home { lot: Lot; model: HouseModel; st: Structure; x: number; z: number; yaw: number; crossed: boolean; levelled: boolean }
 export interface PropTag { kind: PropKind; explosive?: number; water?: boolean; used?: boolean }
 export interface ParkedSpot { x: number; z: number; yaw: number }
 
@@ -30,7 +30,7 @@ export class Town {
       if (n++ % 6 === 0) yield [0.5 + n / houses.length * 0.2, 'Hanging drywall'];
       let k = R.int(0, HOUSE_KINDS - 1); while (k === last || k === last2) k = (k + 1) % HOUSE_KINDS; last2 = last; last = k;
       const m = models[k]; const [x, z] = lotToWorld(lot, -2.4, HOUSE_SETBACK); const st = this.d.add(m.bp, x, z, lot.yaw, housePalette(k, R.fork()), false, { home: true }); this.slabs.add(m.bp.slabs, x, z, lot.yaw);
-      this.homes.push({ lot, model: m, st, x, z, yaw: lot.yaw, crossed: false }); this.garden(lot, m, R.fork());
+      this.homes.push({ lot, model: m, st, x, z, yaw: lot.yaw, crossed: false, levelled: false }); this.garden(lot, m, R.fork());
     }
     yield [0.72, 'Firing up the oven']; this.pizzeria = this.prop('pizzeria', PIZZERIA.x, PIZZERIA.z - 5, PIZZERIA.yaw, R); this.prop('gasstation', GAS.x, GAS.z, GAS.yaw, R);
     { const [bx, bz] = lotToWorld(lots.find(l => l.use === 'pizzeria')!, -9.5, 9); this.prop('billboard', bx, bz, 0.35, R); }

@@ -1,11 +1,12 @@
 import './style.css';
 import { installFont } from './woodtype.ts';
-import { barcode, car, installTextures, logotype, pizza } from './print.ts';
+import { barcode, car, installTextures, logotype, pizza, tank } from './print.ts';
 import { Minimap, streetAt } from './minimap.ts';
 
+export type Mode = 'shift' | 'free' | 'rampage';
 export interface HudOrder { id: number; customer: string; address: string; room: string; pizza: string; temp: number /*0..1*/; payout: number; distance: number; note: string }
-export interface HudState { mode: 'shift' | 'free'; speedKmh: number; gear: string; rpm: number /*0..1*/; damage: number /*0..1*/; cash: number; timeLeft: number; orders: HudOrder[]; active: number /*id or -1*/; propertyDamage: number; combo: number; comboLeft: number /*0..1*/; x: number; z: number; yaw: number; target: { x: number; z: number } | null; targetScreen: { x: number; y: number; behind: boolean; dist: number } | null /* px */; homes: number /* houses driven through this shift */; people: { x: number; z: number }[]; destroyed: { x: number; z: number; d: number /*0..1*/ }[]; prompt: string; boost: number /*0..1 fuel*/; boosting: boolean; aimLabel: string /* label on the pin and arrow; '' = the order's room */; lost: { x: number; z: number }[] /* dropped pizzas */ }
-export interface Summary { mode: 'shift' | 'free'; deliveries: { customer: string; address: string; pizza: string; base: number; tip: number; note: string }[]; cash: number; propertyDamage: number; homes: number; bestCombo: number; topSpeed: number; airTime: number; thrown: number; rank: string; breakdown: [string, number][] /* e.g. 'Load-bearing walls' x 41 */ }
+export interface HudState { mode: Mode; speedKmh: number; gear: string; rpm: number /*0..1*/; damage: number /*0..1*/; cash: number; timeLeft: number; orders: HudOrder[]; active: number /*id or -1*/; propertyDamage: number; combo: number; comboLeft: number /*0..1*/; x: number; z: number; yaw: number; target: { x: number; z: number } | null; targetScreen: { x: number; y: number; behind: boolean; dist: number } | null /* px */; homes: number /* houses driven through this shift, or levelled */; gun: { /** where it points, px */ x: number; y: number; behind: boolean; load: number /*0..1*/; zoom: boolean } | null; people: { x: number; z: number }[]; destroyed: { x: number; z: number; d: number /*0..1*/ }[]; prompt: string; boost: number /*0..1 fuel*/; boosting: boolean; aimLabel: string /* label on the pin and arrow; '' = the order's room */; lost: { x: number; z: number }[] /* dropped pizzas */ }
+export interface Summary { mode: Mode; deliveries: { customer: string; address: string; pizza: string; base: number; tip: number; note: string }[]; cash: number; propertyDamage: number; homes: number; bestCombo: number; topSpeed: number; airTime: number; thrown: number; rank: string; breakdown: [string, number][] /* e.g. 'Load-bearing walls' x 41 */ }
 export interface Settings { quality: 0 | 1 | 2; /** chosen by hand; otherwise the game picks what suits the graphics card */ picked?: boolean; master: number; music: number; sfx: number; shake: number }
 export type UiSound = 'tick' | 'select' | 'ticket' | 'cash' | 'stamp' | 'fail' | 'whoosh' | 'countdown';
 type Screen = 'loading' | 'title' | 'play' | 'pause' | 'results';
@@ -65,7 +66,7 @@ class Ticket {
 interface Choice { label: string; sub: string; run: () => void }
 
 export class Hud {
-  onStart: (mode: 'shift' | 'free') => void = () => { };
+  onStart: (mode: Mode) => void = () => { };
   onResume: () => void = () => { };
   onRestart: () => void = () => { };
   onQuit: () => void = () => { };
@@ -81,7 +82,7 @@ export class Hud {
   private tickets = new Map<number, Ticket>(); private railEl: El; private order = '';
   private rCash: Reels; private rTime: Reels; private rDmg: Reels; private lblTime: El; private lblDmg: El; private timeBox: El; private shownCash = 0; private shownDmg = 0;
   private map = new Minimap(); private plate: El;
-  private needle: El; private speed: El; private gear: El; private rpmArc: El; private boostArc: El; private boostTag: El; private shift = false; private dry = 0; private dial: El; private carBox: El; private carLvl: El; private carWord: El;
+  private needle: El; private speed: El; private gear: El; private rpmArc: El; private boostArc: El; private boostTag: El; private shift = false; private dry = 0; private dial: El; private carBox: El; private carPic: El; private kit = ''; private sight: El; private gunEl: El; private loadArc: El; private lblCash: El; private carLvl: El; private carWord: El;
   private comboBox: El; private comboN: El; private comboWord: El; private comboSl: El[]; private comboOut: El; private lastCombo = 0;
   private promptEl: El; private promptS = ''; private pin: El; private pinRoom: El; private pinDist: El; private arrow: El; private arrowHead: El; private arrowDist: El; private arrowRoom: El;
   private toasts: El; private popLayer: El; private pops: El[] = []; private popI = 0; private lastPop = 0;
@@ -104,15 +105,16 @@ export class Hud {
     const P = this.pages.play;
     this.pin = h('div', 'pin', P); { const f = h('div', 'flag', this.pin); this.pinRoom = h('span', 'wood', f); this.pinDist = h('span', 'mono', f); h('i', 'stick', this.pin); }
     this.arrow = h('div', 'arrow', P); { this.arrowHead = html('div', 'head', this.arrow, '<svg viewBox="-40 -40 80 80"><path d="M38 0L14 -20L14 20Z" fill="#221a15"/><path d="M34 0L13 -16L13 16Z" fill="#a92617"/></svg>'); const c = h('div', 'disc', this.arrow); this.arrowDist = h('b', 'wood', c); this.arrowRoom = h('span', 'mono', this.arrow); }
+    this.sight = html('div', 'sight', P, '<svg viewBox="-50 -50 100 100"><circle r="2.6" class="dot"/><path d="M-34 0H-16M16 0H34M0 16V34M0 -34V-16"/><circle r="42" class="lt"/><circle r="42" class="lp" pathLength="100" transform="rotate(-90)"/></svg>'); this.loadArc = this.sight.querySelector('.lp') as unknown as El; this.gunEl = html('div', 'gunmark', P, '<svg viewBox="-20 -20 40 40"><circle r="11"/></svg>');
     this.popLayer = h('div', 'pops', P); for (let i = 0; i < 14; i++) this.pops.push(h('div', 'pop wood', this.popLayer));
     this.railEl = h('div', 'rail', P);
     const right = h('div', 'right', P), till = h('div', 'till', right);
     const cell = (c: string, label: string) => { const e = h('div', 'cell ' + c, till), l = h('span', 'lbl', e, label), w = h('div', 'win wood', e); return { e, l, r: new Reels(w) }; };
-    const a = cell('time', 'Shift ends'), b = cell('cash', 'Till'), c = cell('dmg', 'Property damage'); this.timeBox = a.e; this.lblTime = a.l; this.rTime = a.r; this.rCash = b.r; this.rDmg = c.r; this.lblDmg = c.l;
+    const a = cell('time', 'Shift ends'), b = cell('cash', 'Till'), c = cell('dmg', 'Property damage'); this.timeBox = a.e; this.lblTime = a.l; this.rTime = a.r; this.rCash = b.r; this.lblCash = b.l; this.rDmg = c.r; this.lblDmg = c.l;
     this.toasts = h('div', 'toasts', right); this.toasts.setAttribute('aria-live', 'polite');
     { const m = h('div', 'mapbox', P), pan = h('div', 'pan', m); pan.appendChild(this.map.canvas); this.plate = h('div', 'plate wood', m); }
     {
-      const d = h('div', 'dash', P); const cb = this.carBox = h('div', 'cartag', d); html('div', 'carpic', cb, car()); this.carLvl = cb.querySelector('.lvl') as unknown as El; this.carWord = h('span', 'mono', cb);
+      const d = h('div', 'dash', P); const cb = this.carBox = h('div', 'cartag', d); this.carPic = html('div', 'carpic', cb, car()); this.carLvl = cb.querySelector('.lvl') as unknown as El; this.carWord = h('span', 'mono', cb);
       let s = '<circle r="100" class="rim"/><circle r="91" class="face"/>'; const A = (v: number) => (-225 + v * 270) * Math.PI / 180, pt = (r: number, t: number) => `${(Math.cos(t) * r).toFixed(1)} ${(Math.sin(t) * r).toFixed(1)}`;
       for (let i = 0; i <= 36; i++) { const t = A(i / 36), M = i % 4 === 0; s += `<path d="M${pt(74, t)}L${pt(M ? 63 : 68, t)}" class="${i >= 28 ? 'tk hot' : 'tk'}" stroke-width="${M ? 3.4 : 1.6}"/>`; if (M && i % 8 === 0) { const q = pt(51, t).split(' '); s += `<text x="${q[0]}" y="${+q[1] + 5}" class="tn">${i * 5}</text>`; } }
       const arc = `M${pt(83, A(0))}A83 83 0 1 1 ${pt(83, A(1))}`; const hot = `M${pt(95.3, A(0))}A95.3 95.3 0 1 1 ${pt(95.3, A(1))}`; s += `<path d="${hot}" class="bt"/><path d="${hot}" class="bp" pathLength="100"/>`; s += `<path d="${arc}" class="rt"/><path d="${arc}" class="rp" pathLength="100"/><g class="needle"><path d="M-14 -4L70 -1.2L70 1.2L-14 4Z"/><circle r="9"/><circle r="3.4" class="hub"/></g>`;
@@ -126,7 +128,7 @@ export class Hud {
     this.leaf = h('div', 'leaf');
     {
       const D = h('div', 'desk', this.pages.title), B = h('div', 'lid', D); h('div', 'frame', B); html('div', 'lid-top mono', B, '<span>Hot</span><span>Fresh</span><span>Straight through the wall</span>'); html('h1', 'print', B, logotype()).setAttribute('aria-label', 'Slice of Destruction');
-      this.menu(B, [{ label: 'Start shift', sub: 'Beat the clock', run: () => this.onStart('shift') }, { label: 'Free roam', sub: 'No clock, no boss', run: () => this.onStart('free') }, { label: 'Settings', sub: 'Picture & sound', run: () => this.openLeaf('settings') }, { label: 'Controls', sub: 'How to drive', run: () => this.openLeaf('controls') }]);
+      this.menu(B, [{ label: 'Start shift', sub: 'Beat the clock', run: () => this.onStart('shift') }, { label: 'Free roam', sub: 'No clock, no boss', run: () => this.onStart('free') }, { label: 'Rampage', sub: 'Pizza by tank', run: () => this.onStart('rampage') }, { label: 'Settings', sub: 'Picture & sound', run: () => this.openLeaf('settings') }, { label: 'Controls', sub: 'How to drive', run: () => this.openLeaf('controls') }]);
       h('div', 'lid-foot mono', B, 'Tick one box. Property damage is covered by Acts-of-Pizza insurance.');
     }
     {
@@ -168,6 +170,7 @@ export class Hud {
       const rows: [string[], string, string][] = [[['W', 'S'], 'Drive, or arrows', 'RT/LT'], [['A', 'D'], 'Steer, or arrows', 'Left stick'], [['Space'], 'Handbrake', 'A'], [['Shift'], 'Boost', 'X'], [['F', 'Click'], 'Throw a pizza', 'RB'], [['Tab', '1-4'], 'Choose order', 'D-pad'], [['C'], 'Camera', 'Y'], [['Q'], 'Slow motion', 'LB'], [['R'], 'Reset the car', 'Back'], [['H'], 'Horn', 'L3'], [['M'], 'Radio', 'R3'], [['Esc', 'P'], 'Pause', 'Start']];
       html('div', 'k head mono', T, '<span>Keyboard</span><i></i><span>Gamepad</span>');
       for (const [k, d, g] of rows) { const r = h('div', 'k', T), c = h('span', 'caps', r); for (const x of k) h('kbd', '', c, x); h('span', 'what', r, d); h('i', 'dots', r); h('span', 'mono pad', r, g); }
+      h('p', 'mono small', L, 'Rampage: W A S D drives the tank, the mouse, arrow keys or right stick aim the gun, F, click or RB fires, C looks through the gun sight. Esc frees the mouse.');
       h('p', 'mono small', L, 'Stop beside a customer to hand over, or throw the box at them. Any wall can be a door.');
     } else {
       h('h2', 'wood', L, 'House settings'); const s = this.settings, F = h('div', 'form', L); const save = () => { try { localStorage.setItem(KEY, JSON.stringify(this.settings)); } catch { /* private mode: keep for this session */ } this.onSettings({ ...this.settings }); };
@@ -233,16 +236,19 @@ export class Hud {
     }
     let act: HudOrder | undefined; s.orders.forEach((o, i) => { const on = o.id === s.active; if (on) act = o; this.tickets.get(o.id)?.update(o, i, on); }); cls(this.railEl, 'empty', !s.orders.length);
     // till
+    if (this.kit !== s.mode) { const t = s.mode === 'rampage'; if (t !== (this.kit === 'rampage')) { this.carPic.innerHTML = t ? tank() : car(); this.carLvl = this.carPic.querySelector('.lvl') as unknown as El; } this.kit = s.mode; txt(this.lblCash, t ? 'Homes left' : 'Till'); cls(this.root, 'armed', t); }
     const ease = (a: number, b: number) => Math.abs(b - a) < 0.5 ? b : a + (b - a) * Math.min(1, dt * 7);
     this.shownCash = ease(this.shownCash, fin(s.cash)); this.shownDmg = ease(this.shownDmg, fin(s.propertyDamage)); const gap = Math.abs(fin(s.propertyDamage) - this.shownDmg);
-    this.rCash.set('$' + Math.round(this.shownCash).toLocaleString('en-US')); this.rDmg.set('$' + (gap > 400 ? Math.round(this.shownDmg / 100) * 100 : Math.round(this.shownDmg)).toLocaleString('en-US')); txt(this.lblDmg, s.homes > 0 ? `Property damage, ${s.homes} home${s.homes > 1 ? 's' : ''}` : 'Property damage');
-    if (s.mode === 'free') { txt(this.lblTime, 'Homes visited'); this.rTime.set(String(s.homes)); cls(this.timeBox, 'low', false); } else { txt(this.lblTime, 'Shift ends'); const t = Math.max(0, Math.ceil(fin(s.timeLeft))); this.rTime.set(`${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`); cls(this.timeBox, 'low', t <= 30); }
+    if (s.mode === 'rampage') this.rCash.set(String(s.destroyed.length - s.homes)); else this.rCash.set('$' + Math.round(this.shownCash).toLocaleString('en-US')); this.rDmg.set('$' + (gap > 400 ? Math.round(this.shownDmg / 100) * 100 : Math.round(this.shownDmg)).toLocaleString('en-US')); txt(this.lblDmg, s.homes > 0 && s.mode !== 'rampage' ? `Property damage, ${s.homes} home${s.homes > 1 ? 's' : ''}` : 'Property damage');
+    if (s.mode !== 'shift') { txt(this.lblTime, s.mode === 'free' ? 'Homes visited' : 'Levelled'); this.rTime.set(String(s.homes)); cls(this.timeBox, 'low', false); } else { txt(this.lblTime, 'Shift ends'); const t = Math.max(0, Math.ceil(fin(s.timeLeft))); this.rTime.set(`${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`); cls(this.timeBox, 'low', t <= 30); }
     // dashboard
     const v = Math.max(0, fin(s.speedKmh)); txt(this.speed, String(Math.round(v))); sty(this.needle, 'transform', `rotate(${(-225 + Math.min(1.03, v / 180) * 270).toFixed(1)}deg)`); txt(this.gear, s.gear); const rp = Math.min(1, Math.max(0, fin(s.rpm))); sty(this.rpmArc, 'stroke-dashoffset', (100 - Math.round(rp * 100)).toString()); cls(this.dial, 'red', rp > 0.9);
     // boost: fuel around the rim; asking for more than there is makes it blink for at least one pulse
     const fuel = Math.min(1, Math.max(0, fin(s.boost))), low = fuel < (this.dry > 0 ? 0.2 : 0.15) && !s.boosting, ask = low && (this.shift || [...navigator.getGamepads?.() ?? []].some(p => p?.buttons[2]?.pressed)); this.dry = ask ? 0.7 : low ? Math.max(0, this.dry - dt) : 0;
     sty(this.boostArc, 'stroke-dashoffset', (100 - Math.round(fuel * 100)).toString()); cls(this.dial, 'burn', s.boosting); cls(this.dial, 'dry', this.dry > 0); txt(this.boostTag, this.dry > 0 ? 'Empty' : 'Boost');
-    const d = Math.min(1, Math.max(0, fin(s.damage))); sty(this.carLvl, 'transform', `translateX(${(-Math.round(d * 100) * 1.32).toFixed(1)}px)`); const lv = CONDITION.findIndex(k => d < k[0]); txt(this.carWord, CONDITION[lv][1]); cls(this.carBox, 'bad', lv > 3); const cr = this.carBox._s ??= {}; const nc = String(Math.min(4, lv)); if (cr.crk !== nc) { cr.crk = nc; this.carBox.dataset.cracks = nc; }
+    const gun = s.gun; cls(this.sight, 'show', !!gun); cls(this.gunEl, 'show', !!gun && !gun.behind);
+    if (gun) { const l = Math.min(1, Math.max(0, fin(gun.load))), k = String(100 - Math.round(l * 100)); sty(this.loadArc, 'stroke-dashoffset', k); cls(this.sight, 'ready', l >= 1); cls(this.sight, 'zoom', gun.zoom); if (Number.isFinite(gun.x) && Number.isFinite(gun.y)) sty(this.gunEl, 'transform', `translate(${gun.x.toFixed(1)}px,${gun.y.toFixed(1)}px)`); sty(this.carLvl, 'transform', `translateX(${(-Math.round((1 - l) * 100) * 1.32).toFixed(1)}px)`); txt(this.carWord, l >= 1 ? 'Loaded' : 'Reloading'); }
+    else { const d = Math.min(1, Math.max(0, fin(s.damage))); sty(this.carLvl, 'transform', `translateX(${(-Math.round(d * 100) * 1.32).toFixed(1)}px)`); const lv = CONDITION.findIndex(k => d < k[0]); txt(this.carWord, CONDITION[lv][1]); cls(this.carBox, 'bad', lv > 3); const cr = this.carBox._s ??= {}; const nc = String(Math.min(4, lv)); if (cr.crk !== nc) { cr.crk = nc; this.carBox.dataset.cracks = nc; } }
     // map
     this.map.draw({ x: fin(s.x), z: fin(s.z), yaw: fin(s.yaw), speed: v, target: s.target, people: s.people, destroyed: s.destroyed, lost: s.lost }, dt); const st = streetAt(s.x, s.z); if (st) txt(this.plate, st);
     // combo
@@ -284,10 +290,10 @@ export class Hud {
 
   /* ---------- the bill ---------- */
   results(s: Summary): void {
-    const P = this.paper, free = s.mode === 'free'; P.textContent = ''; this.lines = []; clearTimeout(this.printT);
+    const P = this.paper, tank = s.mode === 'rampage', free = s.mode === 'free' || tank; P.textContent = ''; this.lines = []; clearTimeout(this.printT);
     const line = (c: string, parts: string[] = [], snd: UiSound | undefined = 'ticket', wait = 85) => { const e = h('div', 'ln ' + c, P); parts.forEach(p => h('span', '', e, p)); this.lines.push({ el: e, s: snd, wait }); return e; }; const rule = () => line('rule', [], undefined, 40); const row = (a: string, b: string, c = '') => line('row ' + c, [a, b]);
     const d = new Date(), base = s.deliveries.reduce((a, x) => a + x.base, 0), tips = s.deliveries.reduce((a, x) => a + x.tip, 0); const p2 = (n: number) => String(n).padStart(2, '0');
-    line('hd wood', ['Slice of Destruction'], 'ticket', 180); line('ct', ['Pizza to your room, by any route']); row(`${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}  ${p2(d.getHours())}:${p2(d.getMinutes())}`, free ? 'Free roam' : 'Shift'); rule();
+    line('hd wood', ['Slice of Destruction'], 'ticket', 180); line('ct', ['Pizza to your room, by any route']); row(`${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}  ${p2(d.getHours())}:${p2(d.getMinutes())}`, tank ? 'Rampage' : free ? 'Free roam' : 'Shift'); rule();
     const broken = () => { line('sec wood', [free ? 'Rearranged' : 'Also delivered']); if (!s.breakdown.length) line('sub', ['Nothing broken. Are you feeling well?']); for (const [n, q] of s.breakdown) row(n, `× ${int(q)}`); rule(); };
     if (free) broken(); // no clock: the rubble is the point, pizzas are a footnote
     if (!free || s.deliveries.length) line('sec wood', [s.deliveries.length ? `${s.deliveries.length} deliver${s.deliveries.length > 1 ? 'ies' : 'y'}` : 'No deliveries']);
@@ -295,9 +301,9 @@ export class Hud {
     s.deliveries.forEach((x, i) => { row(`${i + 1}  ${x.pizza}`, money(x.base).slice(1), 'b'); line('sub', [`${x.customer}, ${x.address}`]); row(`   Tip${x.note ? ': ' + x.note : ''}`, money(x.tip).slice(1), 'sub2'); });
     const o = s.cash - base - tips, extra = Math.abs(o) > 0.005; if (s.deliveries.length) { rule(); row('Pizzas', money(base).slice(1)); row('Tips', money(tips).slice(1)); } if (extra && (s.deliveries.length || !free)) row(o > 0 ? 'Bonuses' : 'Deductions', o.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })); if (!free || s.deliveries.length) rule();
     if (!free) broken(); row('Property damage', money(s.propertyDamage)); row('Acts-of-Pizza cover', (s.propertyDamage > 0 ? '-' : '') + money(s.propertyDamage)); row('You owe', '$0.00', 'b'); rule();
-    row('Homes driven through', int(s.homes)); row('Best combo', `× ${int(s.bestCombo)}`); row('Top speed', `${int(s.topSpeed)} km/h`); row('Air time', `${fin(s.airTime).toFixed(1)} s`); if (!free || s.thrown) row('Pizzas thrown', int(s.thrown)); if (free && s.cash > 0) row('Take home', money(s.cash), 'b'); rule();
+    row(tank ? 'Homes levelled' : 'Homes driven through', int(s.homes)); row('Best combo', `× ${int(s.bestCombo)}`); row('Top speed', `${int(s.topSpeed)} km/h`); row('Air time', `${fin(s.airTime).toFixed(1)} s`); if (!free || s.thrown) row(tank ? 'Shells fired' : 'Pizzas thrown', int(s.thrown)); if (free && s.cash > 0) row('Take home', money(s.cash), 'b'); rule();
     line('total wood', free ? ['Damage', '$' + int(s.propertyDamage)] : ['Take home', money(s.cash)], 'cash', 420); const st = line('stamped', [], 'stamp', 700); const k = h('div', 'stamp', st); h('small', 'mono', k, 'Driver rank'); h('b', 'wood', k, s.rank); sty(k.querySelector('b') as El, 'font-size', `${Math.min(2.6, 22.5 / (Math.max(1, s.rank.length) * 0.56)).toFixed(2)}rem`); line('ct', ['Thank you. Mind the rubble.'], undefined); const bc = line('bars', [], undefined); bc.innerHTML = barcode(Math.round(s.cash * 100 + s.homes)); line('tail', [], undefined);
-    const shift = { label: free ? 'Start shift' : 'Another shift', sub: free ? 'Beat the clock' : 'Fresh town', run: () => this.onStart('shift') }, roam = { label: free ? 'Roam again' : 'Free roam', sub: free ? 'Fresh town' : 'No clock, no boss', run: () => this.onStart('free') }; this.next.textContent = ''; this.menu(this.next, [...(free ? [roam, shift] : [shift, roam]), { label: 'Quit', sub: 'To the title', run: () => this.onQuit() }]);
+    const again = { label: 'Another rampage', sub: 'Fresh town', run: () => this.onStart('rampage') }, shift = { label: free ? 'Start shift' : 'Another shift', sub: free ? 'Beat the clock' : 'Fresh town', run: () => this.onStart('shift') }, roam = { label: s.mode === 'free' ? 'Roam again' : 'Free roam', sub: s.mode === 'free' ? 'Fresh town' : 'No clock, no boss', run: () => this.onStart('free') }; this.next.textContent = ''; this.menu(this.next, [...(tank ? [again, shift, roam] : free ? [roam, shift] : [shift, roam]), { label: 'Quit', sub: 'To the title', run: () => this.onQuit() }]);
     this.choices.classList.remove('in'); if (this.scr !== 'results') this.screen('results'); this.pages.results.classList.add('busy'); (document.activeElement as HTMLElement | null)?.blur?.(); this.scroll.scrollTop = this.scroll.scrollHeight; this.printing = 1; let i = 0; const tk = this.printing = performance.now();
     if (reduced()) { this.finishPrint(); return; }
     const step = () => { if (this.printing !== tk) return; const l = this.lines[i++]; if (!l) { this.finishPrint(); return; } l.el.classList.add('p'); if (l.s) this.onUi(l.s); this.scroll.scrollTop = this.scroll.scrollHeight; this.printT = window.setTimeout(step, l.wait ?? 85); }; this.printT = window.setTimeout(step, 450);

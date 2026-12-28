@@ -130,6 +130,11 @@ export class GameAudio {
     const s = clamp(ok(size, 4), 0.5, 30); if (!this.g || !this.ready('boom', 0.08)) return; this.play(this.b.boom, clamp(0.32 + s * 0.1, 0, 1.2), { x, y, z, rate: clamp(1.42 - s * 0.075, 0.55, 1.4), prio: 3, send: 0.6 });
     const big = clamp((s - 4.5) / 4.5, 0, 1); if (big > 0) this.play(this.b.boom, big * 1.1, { x, y, z, rate: 0.46, lp: 420, delay: 0.11, prio: 2.5, send: 0.35 });
   }
+  /** The tank's gun: crack, thump and echo; a moment later the next round goes in. */
+  cannon(reload: number): void {
+    if (!this.g) return; const b = this.b, r = this.r; this.play(b.boom, 0.95, { rate: r.range(1.12, 1.2), prio: 3, send: 0.8 }); this.play(b.thud[2], 1, { rate: 0.7, prio: 3 }); this.play(b.crash[1], 0.3, { rate: 1.7, lp: 5200, prio: 2 });
+    this.play(b.small.metal[0], 0.32, { rate: 0.55, lp: 2600, delay: 0.42, prio: 1.6 }); this.play(b.thud[0], 0.34, { rate: 1.3, delay: reload - 0.42, prio: 1.6 }); this.play(b.crash[0], 0.16, { rate: 1.5, lp: 3000, delay: reload - 0.2, prio: 1.6 });
+  }
   /** strength 0..1 */
   carCrash(strength: number): void { const s = clamp(ok(strength), 0, 1); if (!this.g || s < 0.02 || !this.ready('crash', 0.11)) return; this.play(this.b.crash[s > 0.45 ? 1 : 0], 0.2 + s * 0.75, { rate: this.r.range(0.9, 1.1) * (1.12 - s * 0.2), prio: 2, send: 0.25 }); }
   /** pitch is a multiplier: 0.8 deep, 1 normal, 1.35 child. */
@@ -137,14 +142,15 @@ export class GameAudio {
   ui(kind: 'tick' | 'select' | 'ticket' | 'cash' | 'stamp' | 'fail' | 'whoosh' | 'countdown'): void { const g = this.g; if (!g || !this.b.ui[kind] || !this.ready('ui' + kind, 0.03)) return; this.play(this.b.ui[kind], { tick: 0.4, select: 0.7, ticket: 0.45, cash: 0.7, stamp: 1, fail: 0.65, whoosh: 0.6, countdown: 0.6 }[kind], { bus: g.ui, rate: kind === 'tick' || kind === 'ticket' ? this.r.range(0.95, 1.06) : 1, prio: 3 }); }
 
   /* ---------- the car ---------- */
-  engine(rpm: number, throttle: number, speed: number, damage: number): void {
+  /** tank = 1: a big diesel, with tracks that clatter as fast as they run. */
+  engine(rpm: number, throttle: number, speed: number, damage: number, tank = 0): void {
     const g = this.g; if (!g) return; rpm = clamp(ok(rpm), 0, 1); throttle = clamp(Math.abs(ok(throttle)), 0, 1); speed = Math.abs(ok(speed)); damage = clamp(ok(damage), 0, 1); const t = this.now, r = this.r;
     if (this.rpm - rpm > 0.11 && speed > 3 && t > this.shiftT + 0.35) { this.shiftT = t; this.dipUntil = t + 0.12; this.play(this.b.small.metal[0], 0.05, { rate: 0.7, lp: 1500, send: 0 }); } this.rpm = rpm; // up-shift
     if (damage > 0.35 && t > this.missUntil + 0.06 && r.next() < (damage - 0.3) * 0.09) this.missUntil = t + r.range(0.03, 0.09); // misfire
     const lim = rpm > 0.985 && (t * 14) % 1 < 0.4 ? 0.35 : 1, cut = t < this.dipUntil ? 0.3 : t < this.missUntil ? 0.35 : lim; this.to(g.dip.gain, cut, 0.018);
-    const n = 850 + rpm * 5500, wob = 1 + (rpm < 0.06 ? Math.sin(t * 7.3) * 0.012 + Math.sin(t * 17.1) * 0.008 : 0); let k = 0; while (k < RPMS.length - 2 && n > RPMS[k + 1]) k++; const u = clamp(Math.log(n / RPMS[k]) / Math.log(RPMS[k + 1] / RPMS[k]), 0, 1); const load = 0.12 + 0.88 * throttle, amp = (0.21 + 0.2 * rpm) * (0.6 + 0.4 * throttle);
-    for (let i = 0; i < RPMS.length; i++) { const w = i === k ? Math.cos(u * Math.PI / 2) : i === k + 1 ? Math.sin(u * Math.PI / 2) : 0; this.lv(g.on[i], w * amp * Math.sqrt(load), 0.035); this.lv(g.off[i], w * amp * 0.85 * Math.sqrt(1 - load * 0.85), 0.05); if (w > 0) { const q = clamp(n / RPMS[i], 0.5, 2) * wob * this.warp; this.to(g.on[i].src.playbackRate, q, 0.03); this.to(g.off[i].src.playbackRate, q, 0.03); } }
-    this.to(g.engLp.frequency, 2300 + throttle * 3600 + rpm * 2400 + damage * 5000, 0.06); this.lv(g.rattle, damage ** 1.6 * (0.1 + 0.2 * rpm), 0.08); if (g.rattle.v > 0) this.to(g.rattle.src.playbackRate, 0.6 + rpm * 1.3, 0.05);
+    const n = 850 + rpm * (tank ? 2600 : 5500), wob = 1 + (rpm < 0.06 ? Math.sin(t * 7.3) * 0.012 + Math.sin(t * 17.1) * 0.008 : 0); let k = 0; while (k < RPMS.length - 2 && n > RPMS[k + 1]) k++; const u = clamp(Math.log(n / RPMS[k]) / Math.log(RPMS[k + 1] / RPMS[k]), 0, 1); const load = 0.12 + 0.88 * throttle, amp = (tank ? 1.35 : 1) * (0.21 + 0.2 * rpm) * (0.6 + 0.4 * throttle);
+    for (let i = 0; i < RPMS.length; i++) { const w = i === k ? Math.cos(u * Math.PI / 2) : i === k + 1 ? Math.sin(u * Math.PI / 2) : 0; this.lv(g.on[i], w * amp * Math.sqrt(load), 0.035); this.lv(g.off[i], w * amp * 0.85 * Math.sqrt(1 - load * 0.85), 0.05); if (w > 0) { const q = clamp(n / RPMS[i], 0.5, 2) * (tank ? 0.62 : 1) * wob * this.warp; this.to(g.on[i].src.playbackRate, q, 0.03); this.to(g.off[i].src.playbackRate, q, 0.03); } }
+    this.to(g.engLp.frequency, 2300 + throttle * 3600 + rpm * 2400 + damage * 5000, 0.06); this.lv(g.rattle, tank ? Math.min(0.34, tank * 0.06) : damage ** 1.6 * (0.1 + 0.2 * rpm), 0.08); if (g.rattle.v > 0) this.to(g.rattle.src.playbackRate, tank ? 0.4 + tank * 0.07 : 0.6 + rpm * 1.3, 0.05);
     this.lv(g.wind, Math.min(0.42, (speed / 48) ** 1.8 * 0.4), 0.15); this.lv(g.asphalt, this.surf === 'grass' || this.surf === 'rubble' ? 0 : Math.min(0.2, speed / 42 * 0.17), 0.1); if (g.asphalt.v > 0) this.to(g.asphalt.src.playbackRate, 0.6 + Math.min(1.2, speed / 34), 0.1);
     if (this.surf === 'grass') this.lv(g.grass, clamp(Math.min(0.26, speed / 40) + this.slip * 0.3, 0, 0.55), 0.07); if (this.surf === 'rubble') this.lv(g.rubble, clamp(Math.min(0.4, speed / 22) + this.slip * 0.35, 0, 0.7) * (speed > 0.4 ? 1 : this.slip), 0.05);
   }

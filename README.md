@@ -17,6 +17,7 @@ recommended. The game picks a picture quality that suits your graphics card; you
 
 - **Start shift:** deliver hot pizzas before the clock runs out. Each delivery adds a few seconds, and fewer after every trip. When the bag is empty, go back to the pizzeria for more.
 - **Free roam:** the same town without a clock. Choose Clock out in the pause menu to see your receipt.
+- **Rampage:** the pizzeria's tank. No clock and no orders: flatten cars, drive through houses and shell the rest. How many of the 48 homes can you level?
 
 | Action | Keyboard / mouse | Gamepad |
 | --- | --- | --- |
@@ -32,6 +33,8 @@ recommended. The game picks a picture quality that suits your graphics card; you
 | Horn | H | Left stick click |
 | Radio on or off | M | Right stick click |
 | Pause | Esc or P | Start |
+
+In rampage the controls are the same, except that the mouse, the arrow keys or the right stick aim the gun, F, left click or the right bumper fires it, and C also has a gun sight. Steer without throttle to turn on the spot: one track stands still and the other pulls the tank around.
 
 To hand a pizza over, stop next to the customer. You cannot pass it through a wall: make a door, or throw it. To repair the car, stop at the pizzeria or the gas station.
 If the car is wedged in rubble, keep the throttle down: it works itself free.

@@ -12,6 +12,11 @@ export const REG = {
   lamp: { x: 1180, y: 1892, w: 420, h: 140 }, sticker: { x: 1180, y: 1640, w: 420, h: 100 }, script: { x: 1180, y: 1750, w: 420, h: 130 }, boxSide: { x: 1628, y: 1362, w: 392, h: 48 },
   plate0: { x: 1628, y: 1420, w: 196, h: 98 }, plate1: { x: 1828, y: 1420, w: 196, h: 98 }, plate2: { x: 1628, y: 1522, w: 196, h: 98 }, plate3: { x: 1828, y: 1522, w: 196, h: 98 }, plate4: { x: 1628, y: 1624, w: 196, h: 98 }, plate5: { x: 1828, y: 1624, w: 196, h: 98 },
 } satisfies Record<string, Region>;
+/** The tank borrows the space of the car's side artwork: only one of the two is ever driven in a town. See tankLivery(). */
+export const TREG = {
+  hullL: { x: 0, y: 0, w: 2048, h: 176 }, hullR: { x: 0, y: 176, w: 2048, h: 176 }, turL: { x: 0, y: 352, w: 1000, h: 300 }, turR: { x: 1000, y: 352, w: 1000, h: 300 },
+  pizza: { x: 0, y: 656, w: 300, h: 300 }, front: { x: 304, y: 656, w: 860, h: 130 }, rear: { x: 304, y: 790, w: 860, h: 164 }, check: { x: 1168, y: 656, w: 832, h: 104 }, wood: { x: 1168, y: 764, w: 832, h: 190 },
+} satisfies Record<string, Region>;
 /** Fraction (0..1, y down) inside a region to uv. */
 export const ruv = (r: Region, fx: number, fy: number): V2 => [(r.x + 1 + fx * (r.w - 2)) / S, 1 - (r.y + 1 + fy * (r.h - 2)) / S];
 
@@ -94,6 +99,28 @@ function build(): HTMLCanvasElement {
 let tex: THREE.Texture | null = null;
 export function carAtlas(): THREE.Texture {
   if (tex) return tex; const t = new THREE.CanvasTexture(build()); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.premultiplyAlpha = false; return tex = t;
+}
+
+/** Repaint the shared atlas for the armoured delivery vehicle. */
+export function tankLivery() {
+  const t = carAtlas(), cv = t.image as HTMLCanvasElement, c = cv.getContext('2d')!; const GOLD = '#f0b429', INK = '#2b0d08';
+  const into = (r: Region, f: (w: number, h: number) => void) => { c.save(); c.beginPath(); c.rect(r.x, r.y, r.w, r.h); c.clip(); c.translate(r.x, r.y); f(r.w, r.h); c.restore(); };
+  const text = (s: string, x: number, y: number, px: number, fill: string, stroke = '', sw = 0, w?: number, al: CanvasTextAlign = 'center') => { c.font = `${px}px ${DISPLAY}`; c.textAlign = al; c.textBaseline = 'middle'; c.lineJoin = 'round'; if (stroke) { c.lineWidth = sw; c.strokeStyle = stroke; c.strokeText(s, x, y, w); } c.fillStyle = fill; c.fillText(s, x, y, w); };
+  const checks = (x: number, y: number, w: number, h: number, q: number) => { c.fillStyle = CREAM; c.fillRect(x, y, w, h); c.fillStyle = RED; for (let j = 0; j * q < h; j++) for (let i = j % 2; i * q < w; i += 2) c.fillRect(x + i * q, y + j * q, Math.min(q, w - i * q), Math.min(q, h - j * q)); };
+  for (const r of [TREG.hullL, TREG.hullR]) into(r, (w, h) => {
+    c.fillStyle = RED; c.fillRect(0, 0, w, h); c.fillStyle = CREAM; c.fillRect(0, 26, w, h - 62); c.fillStyle = GOLD; c.fillRect(0, 18, w, 5); c.fillRect(0, h - 33, w, 5); checks(0, 26, 176, h - 62, 38); checks(w - 176, 26, 176, h - 62, 38);
+    text('WE DELIVER. THROUGH THINGS.', w / 2 - 210, 85, 76, '#b3170a', '', 0, 1060); drawSlice(c, 1480, 88, 92, 0.35); text('555-0142', 1690, 85, 72, INK, '', 0, 300); });
+  for (const r of [TREG.turL, TREG.turR]) into(r, (w, h) => {
+    c.fillStyle = RED; c.fillRect(0, 0, w, h); c.fillStyle = CREAM; c.fillRect(0, h - 64, w, 44); c.fillStyle = GOLD; c.fillRect(0, h - 74, w, 6);
+    c.beginPath(); c.arc(w / 2, h / 2, 142, 0, 7); c.fillStyle = INK; c.fill(); c.beginPath(); c.arc(w / 2, h / 2, 135, 0, 7); c.fillStyle = CREAM; c.fill(); drawSlice(c, w / 2, h / 2 - 34, 150, 0.3); text('SLICE', w / 2, h / 2 + 52, 124, '#c9210f', INK, 26, 470); text('SLICE', w / 2, h / 2 + 52, 124, '#c9210f', '#fff3d6', 13, 470); });
+  into(TREG.pizza, w => { // road wheels
+    const m = w / 2, disc = (r: number, f: string) => { c.beginPath(); c.arc(m, m, r, 0, 7); c.fillStyle = f; c.fill(); }; c.fillStyle = '#c9782c'; c.fillRect(0, 0, w, w); disc(141, '#a62a14'); disc(133, '#f3b63a'); const g = c.createRadialGradient(m, m, 10, m, m, 135); g.addColorStop(0, 'rgba(255,232,150,.7)'); g.addColorStop(1, 'rgba(200,95,15,.45)'); disc(133, '#f3b63a'); c.fillStyle = g; c.beginPath(); c.arc(m, m, 133, 0, 7); c.fill();
+    for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3 + 0.26, x = m + Math.cos(a) * 92, y = m + Math.sin(a) * 92; c.beginPath(); c.arc(x, y + 3, 25, 0, 7); c.fillStyle = '#7f1c0d'; c.fill(); c.beginPath(); c.arc(x, y, 24, 0, 7); c.fillStyle = '#c92f18'; c.fill(); c.save(); c.translate(m + Math.cos(a + 0.5) * 80, m + Math.sin(a + 0.5) * 80); c.rotate(a * 3); c.beginPath(); c.ellipse(0, 0, 15, 6, 0, 0, 7); c.fillStyle = '#3f7d2c'; c.fill(); c.restore(); }
+    c.strokeStyle = 'rgba(110,35,8,.8)'; c.lineWidth = 5; for (let i = 0; i < 3; i++) { const a = i * Math.PI / 3 - 0.26; c.beginPath(); c.moveTo(m - Math.cos(a) * 138, m - Math.sin(a) * 138); c.lineTo(m + Math.cos(a) * 138, m + Math.sin(a) * 138); c.stroke(); } });
+  into(TREG.front, (w, h) => { c.fillStyle = CREAM; c.fillRect(0, 0, w, h); c.fillStyle = GOLD; c.fillRect(0, 6, w, 6); c.fillRect(0, h - 12, w, 6); text('HOT, FRESH & ARMOURED', w / 2, h / 2 + 4, 66, '#b3170a', '', 0, w - 50); });
+  into(TREG.rear, (w, h) => { c.fillStyle = '#f7f2e2'; c.fillRect(0, 0, w, h); c.strokeStyle = '#1c1c1c'; c.lineWidth = 8; c.strokeRect(8, 8, w - 16, h - 16); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#1c1c1c'; c.font = 'bold 66px Arial'; c.fillText('HOW’S MY AIM?', w / 2, 56, w - 60); c.fillStyle = '#b3200f'; c.font = 'bold 46px Arial'; c.fillText('TIPS WELCOME. STAY BACK 30 HOUSES.', w / 2, 116, w - 50); });
+  into(TREG.check, (w, h) => checks(0, 0, w, h, 52)); into(TREG.wood, (w, h) => { c.fillStyle = RED; c.fillRect(0, 0, w, h); c.fillStyle = CREAM; for (const x of [0.2, 0.68]) c.fillRect(w * x, 0, w * 0.12, h); c.fillStyle = GOLD; for (const x of [0.18, 0.335, 0.66, 0.815]) c.fillRect(w * x, 0, 7, h); });
+  t.needsUpdate = true;
 }
 
 /** Laminated/tempered crack pattern: r = crack lines, g = crazed frost. Tiles are 1 pane wide. */

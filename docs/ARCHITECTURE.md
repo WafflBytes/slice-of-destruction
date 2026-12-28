@@ -44,6 +44,8 @@ Texture tint slots: slot 0 is white; slots 1..15 come from the instance palette.
 | `src/world/props.ts`, `prop/` | Trees, fences, lamps, the pizzeria, the gas station |
 | `src/world/layout.ts`, `ground.ts`, `textures.ts`, `texgen/` | Street plan, ground surface, generated textures |
 | `src/car/` | Car physics, car models with dents and loose panels, people |
+| `src/car/chassis.ts`, `tank.ts`, `tankModel.ts` | What the game needs from anything you drive; the tank's two separately driven tracks; its model and moving links |
+| `src/game/gunner.ts` | Rampage: aiming, turret, shells |
 | `src/game/game.ts` | Main loop, rules, camera |
 | `src/game/town.ts`, `slabs.ts`, `residents.ts`, `cars.ts`, `orders.ts` | Placing the town, breakable foundations, people, traffic, orders |
 | `src/fx/` | Light, shadows, post-processing, particles, sound |

@@ -62,8 +62,12 @@ export function heroDetails(sh: Shell) {
 }
 
 function roofSign(sh: Shell) {
-  const body = sh.part('body'), b = sh.part('sign'), Y = 1.47, Z = -0.28; const alu: Style = { c: 0xb9bcbf, r: 0.35, m: 0.9 };
+  const body = sh.part('body'), Z = -0.28; const alu: Style = { c: 0xb9bcbf, r: 0.35, m: 0.9 };
   for (const z of [Z + 0.2, Z - 0.2]) { const y = sh.RH(0.56, z) + 0.045; body.geo(rbox(1.16, 0.022, 0.035, 0.008), at(0, 1.462, z), alu); for (const sd of [1, -1]) { body.geo(rbox(0.05, 0.07, 0.05, 0.012), at(sd * 0.555, y - 0.012, z), BLACK); } }
+  signBox(sh.part('sign'), 1.47, Z);
+}
+/** The illuminated pizza slice, standing at height Y. */
+export function signBox(b: Buf, Y: number, Z: number) {
   b.geo(rbox(0.8, 0.026, 0.3, 0.01), at(0, Y + 0.02, Z), BLACK);
   // body of the lightbox: rounded triangle, thicker at the foot
   const o = rounded([[-0.435, 0.07], [0.435, 0.07], [0.4, 0.2], [0.045, 0.51], [-0.045, 0.51], [-0.4, 0.2]], [0.05, 0.05, 0.12, 0.05, 0.05, 0.12], 6); const T = (y: number) => 0.105 - y * 0.085; const N = o.length, cy = 0.21; const inset = (p: V2, k: number): V2 => { const dx = -p[0], dy = cy - p[1], l = Math.hypot(dx, dy); return [p[0] + dx / l * k, p[1] + dy / l * k]; };

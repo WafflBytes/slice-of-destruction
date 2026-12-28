@@ -12,7 +12,7 @@ const COLORS = [0xb9bcc0, 0x23262b, 0xe6e4de, 0x3c5a78, 0x7b2a26, 0x4a5a48, 0x8c
 interface Path { pts: V3[]; len: number[]; s: number; total: number }
 interface Blocker { x: number; z: number; r: number }
 export interface NpcCar { model: CarModel; body: any; bp: number; mp: number; com: V3; v: V3; p0: Float32Array; p1: Float32Array; awake: boolean; r: number; driver: { road: number; dir: 1 | -1; path: Path; speed: number; honk: number } | null; dentT: number; spin: number;
-  /** belongs to the moving traffic, so it is replaced after a crash */ traffic: boolean; /** s during which what happens to it is the player's doing */ blame: number; /** s without moving */ still: number; onRoad: boolean; /** burnt out */ wreck: boolean; paint: number; /** the body sits this much lower without wheels */ drop: number; index: number }
+  /** belongs to the moving traffic, so it is replaced after a crash */ traffic: boolean; /** s during which what happens to it is the player's doing */ blame: number; /** s without moving */ still: number; onRoad: boolean; /** burnt out */ wreck: boolean; paint: number; /** the body sits this much lower without wheels */ drop: number; index: number; /** 0..1 rolled flat by a tank */ flat: number; /** s of being leaned on by one */ press: number; shape: any }
 
 export class Cars {
   readonly list: NpcCar[] = []; readonly group = new THREE.Group();
@@ -20,6 +20,8 @@ export class Cars {
   onLoose: (mesh: THREE.Object3D, half: V3, mass: number, vel: V3) => void = () => { };
   /** A car has burnt out. */
   onWreck: (x: number, y: number, z: number) => void = () => { };
+  /** A tank has driven over a car. */
+  onFlat: (x: number, y: number, z: number) => void = () => { };
   private tick = 0; private player: V3 = [0, 0, 0]; private pv: V3 = [0, 0, 0]; private heading: V3 = [0, 0, 1]; private cam = new THREE.Vector3(); private tokens = BURST; private heavy: Blocker[] = [];
   constructor(private ph: Physics, private d: Destruction, private onCrash: (c: NpcCar, x: number, y: number, z: number, dv: number) => void) { }
 
@@ -29,7 +31,7 @@ export class Cars {
     const w = sp.width / 2 - 0.12, zz = sp.wheelBase / 2, r = sp.wheelRadius; const feet = [-1, 1].map(s => this.ph.hull([[-w, 0.02, s * zz - r * 0.5], [w, 0.02, s * zz - r * 0.5], [-w, 0.02, s * zz + r * 0.5], [w, 0.02, s * zz + r * 0.5], [-w, 0.34, s * zz - r], [w, 0.34, s * zz - r], [-w, 0.34, s * zz + r], [w, 0.34, s * zz + r]] as V3[], 300));
     const comp = this.ph.compound([...sp.hulls.map(h => ({ shape: this.ph.hull(h, 260), p: [0, 0, 0] as V3 })), ...feet.map(f => ({ shape: f, p: [0, 0, 0] as V3 }))]); const c = comp.GetCenterOfMass(); const off = new J.Vec3(-c.GetX(), 0.42 - c.GetY(), -c.GetZ()); const sh = new J.OffsetCenterOfMassShape(comp, off); sh.AddRef();
     const body = this.ph.body(sh, [x, 0.02, z], [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)], true, Layer.Big, { mass: 1250, friction: traffic ? 0.05 : 0.55, restitution: 0.1, linDamp: 0.05, angDamp: 0.4, active: traffic, maxAng: 8 });
-    const o: NpcCar = { model, body, bp: this.ph.bodyPtr(body), mp: this.ph.motionPtr(body), com: [0, 0.42, 0], v: [0, 0, 0], p0: new Float32Array(7), p1: new Float32Array(7), awake: true, r: Math.hypot(sp.length, sp.width) / 2, driver: null, dentT: 0, spin: 0, traffic, blame: 0, still: 0, onRoad: false, wreck: false, paint: 0, drop: 0, index: this.list.length }; this.read(o); o.onRoad = onRoad(x, z); o.p0.set(o.p1); this.group.add(model.group); this.list.push(o); this.draw(o, 1); o.awake = traffic; return o;
+    const o: NpcCar = { model, body, bp: this.ph.bodyPtr(body), mp: this.ph.motionPtr(body), com: [0, 0.42, 0], v: [0, 0, 0], p0: new Float32Array(7), p1: new Float32Array(7), awake: true, r: Math.hypot(sp.length, sp.width) / 2, driver: null, dentT: 0, spin: 0, traffic, blame: 0, still: 0, onRoad: false, wreck: false, paint: 0, drop: 0, index: this.list.length, flat: 0, press: 0, shape: sh }; this.read(o); o.onRoad = onRoad(x, z); o.p0.set(o.p1); this.group.add(model.group); this.list.push(o); this.draw(o, 1); o.awake = traffic; return o;
   }
   private read(o: NpcCar) { const h = this.ph.heap; const p = o.p1; for (let k = 0; k < 3; k++) p[k] = h[o.bp + k]; for (let k = 0; k < 4; k++) p[3 + k] = h[o.bp + 4 + k]; }
 
@@ -118,6 +120,23 @@ export class Cars {
   private static coat(m: CarModel) { return (m.materials[0] as ReturnType<typeof carMaterial>).car; }
   /** Whatever sits in the car besides bodywork, glass and wheels: the driver. */
   private static others(m: CarModel) { return m.group.children.slice(2).filter(o => !m.wheels.includes(o)); }
+  /** Whatever a tank leans on for a moment goes underneath it. Thin enough then for the road wheels to climb over. */
+  under(dt: number, toLocal: (p: V3) => V3, hw: number, hl: number, speed: number) {
+    for (const c of this.list) {
+      if (c.flat || Math.hypot(c.p1[0] - this.player[0], c.p1[2] - this.player[2]) > hl + c.r + 0.5) continue; const q = c.p1, sp = c.model.spec, f = Math.atan2(2 * (q[3] * q[5] + q[6] * q[4]), 1 - 2 * (q[3] * q[3] + q[4] * q[4])), s = Math.sin(f), k = Math.cos(f); let hit = false;
+      for (let i = -2; i <= 2 && !hit; i++) for (let j = -1; j <= 1; j++) { const x = j * sp.width / 2, z = i * sp.length / 4, l = toLocal([q[0] + k * x + s * z, q[1], q[2] - s * x + k * z]); if (Math.abs(l[0]) < hw + 0.12 && Math.abs(l[2]) < hl + 0.22) { hit = true; break; } }
+      c.press = hit && Math.abs(speed) > 0.4 ? c.press + dt : Math.max(0, c.press - dt); if (c.press > 0.1) this.squash(c);
+    }
+  }
+  private squash(c: NpcCar) {
+    c.flat = 0.01; c.driver = null; c.blame = BLAME; const sp = c.model.spec, H = 0.15, box = this.ph.box([sp.width / 2 - 0.06, H, sp.length / 2 - 0.1], 300, 0.02), sh = this.ph.compound([{ shape: box, p: [0, H + 0.02, 0] }]);
+    for (const [x, z] of [[0.5, 1], [-0.5, 1], [0, -1], [0.9, 0], [-0.9, 0]]) c.model.dent([x * sp.width / 2, 1, z * sp.length / 2], [0, -1, 0], 0.4); c.model.damage = Math.max(c.model.damage, 0.75); this.shed(c); c.model.setLights(false, false, false);
+    this.ph.bi.SetShape(c.body.GetID(), sh, false, this.ph.J.EActivation_Activate); this.ph.bi.SetFriction(c.body.GetID(), 0.9); this.ph.setLayer(c.body, Layer.Car); c.com = [0, H + 0.02, 0]; c.drop *= 0.3; c.awake = true; this.read(c); c.p0.set(c.p1); c.v = [0, c.v[1], 0]; this.ph.setVel(c.body, c.v, [0, 0, 0]); this.onFlat(c.p1[0], 0.5, c.p1[2]);
+  }
+  private round(c: NpcCar) { if (!c.flat) return; c.flat = c.press = 0; c.com = [0, 0.42, 0]; c.model.group.scale.y = 1; this.ph.setLayer(c.body, Layer.Big); this.ph.bi.SetShape(c.body.GetID(), c.shape, false, this.ph.J.EActivation_Activate); }
+  /** Distance along a line to the first car, Infinity = none. */
+  trace(p: V3, d: V3, len: number) { let best = Infinity; for (const c of this.list) { const r = c.model.spec.width / 2 + 0.1, y = c.flat ? 0.3 : 0.75, ox = p[0] - c.p1[0], oy = p[1] - y, oz = p[2] - c.p1[2], q = c.p1, f = Math.atan2(2 * (q[3] * q[5] + q[6] * q[4]), 1 - 2 * (q[3] * q[3] + q[4] * q[4])); for (const e of [-1.2, 0, 1.2]) { const x = ox - Math.sin(f) * e, z = oz - Math.cos(f) * e, b = x * d[0] + oy * d[1] + z * d[2], g = b * b - (x * x + oy * oy + z * z) + r * r; if (g > 0) { const t = -b - Math.sqrt(g); if (t > 0 && t < len && t < best) best = t; } } } return best; }
+
   /** An explosion: dents, a shove, and the closest cars burn out. */
   blast(x: number, z: number, r: number) {
     for (const c of this.list) {
@@ -140,18 +159,18 @@ export class Cars {
         const ri = Math.floor(Math.random() * roads.length), r = roads[ri], dir = Math.random() < 0.5 ? 1 : -1; const at = roads.filter(q => q.axis !== r.axis).map(q => q.at).sort((a, b) => a - b), i = Math.floor(Math.random() * (at.length - 1)); const t = at[i] + (at[i + 1] - at[i]) * (0.3 + Math.random() * 0.4), p = this.lane(ri, dir, t);
         if (!this.hidden(p[0], p[2]) || this.list.some(o => Math.hypot(o.p1[0] - p[0], o.p1[2] - p[2]) < 14) || this.heavy.some(o => Math.hypot(o.x - p[0], o.z - p[2]) < 12)) continue;
         const yaw = r.axis === 'x' ? (dir > 0 ? Math.PI / 2 : -Math.PI / 2) : (dir > 0 ? 0 : Math.PI); this.ph.setPose(c.body, [p[0], 0.02, p[2]], [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)]); this.ph.setVel(c.body, [0, 0, 0], [0, 0, 0]); this.ph.bi.SetFriction(c.body.GetID(), 0.05);
-        const m = c.model; if (c.wreck) { Cars.coat(m).uPaint.value.setHex(c.paint); m.wheels.forEach(w => { w.visible = true; }); Cars.others(m).forEach(o => { o.visible = true; }); } m.repair(); m.setLights(true, false, false);
+        this.round(c); const m = c.model; if (c.wreck) { Cars.coat(m).uPaint.value.setHex(c.paint); m.wheels.forEach(w => { w.visible = true; }); Cars.others(m).forEach(o => { o.visible = true; }); } m.repair(); m.setLights(true, false, false);
         c.wreck = false; c.drop = 0; c.blame = 0; c.still = 0; c.onRoad = false; c.awake = true; c.v = [0, 0, 0]; this.read(c); c.p0.set(c.p1); this.draw(c, 1); c.driver = { road: ri, dir, path: this.route(ri, dir, t), speed: 0, honk: 0 }; return;
       }
     }
   }
   private static q0 = new THREE.Quaternion(); private static q1 = new THREE.Quaternion(); private static v = new THREE.Vector3();
   private draw(c: NpcCar, a: number) {
-    const g = c.model.group, p = c.p0, q = c.p1; Cars.q0.set(p[3], p[4], p[5], p[6]); Cars.q1.set(q[3], q[4], q[5], q[6]); g.quaternion.copy(Cars.q0.slerp(Cars.q1, a)); Cars.v.set(0, -c.com[1] - (c.drop && c.drop * Math.max(0, 1 - 2 * (q[3] * q[3] + q[5] * q[5]))), 0).applyQuaternion(g.quaternion); g.position.set(p[0] + (q[0] - p[0]) * a + Cars.v.x, p[1] + (q[1] - p[1]) * a + Cars.v.y, p[2] + (q[2] - p[2]) * a + Cars.v.z); if (c.driver) for (const w of c.model.wheels) w.rotation.x = c.spin;
+    const g = c.model.group, p = c.p0, q = c.p1; if (c.flat) g.scale.y = 1 - 0.74 * c.flat; Cars.q0.set(p[3], p[4], p[5], p[6]); Cars.q1.set(q[3], q[4], q[5], q[6]); g.quaternion.copy(Cars.q0.slerp(Cars.q1, a)); Cars.v.set(0, -c.com[1] - (c.drop && c.drop * Math.max(0, 1 - 2 * (q[3] * q[3] + q[5] * q[5]))), 0).applyQuaternion(g.quaternion); g.position.set(p[0] + (q[0] - p[0]) * a + Cars.v.x, p[1] + (q[1] - p[1]) * a + Cars.v.y, p[2] + (q[2] - p[2]) * a + Cars.v.z); if (c.driver) for (const w of c.model.wheels) w.rotation.x = c.spin;
   }
   /** Cars further away than this are not drawn, m. */ range = 260;
   /** Full detail up to this distance, m. */ sharp = 60;
-  frame(a: number, cam: THREE.Vector3) { this.cam.copy(cam); for (const c of this.list) { const g = c.model.group; g.visible = Math.abs(g.position.x - cam.x) + Math.abs(g.position.z - cam.z) < this.range; c.model.far(Math.hypot(g.position.x - cam.x, g.position.z - cam.z) > this.sharp); if (c.awake) this.draw(c, a); } }
+  frame(a: number, cam: THREE.Vector3) { this.cam.copy(cam); for (const c of this.list) { const g = c.model.group; if (c.flat && c.flat < 1) { c.flat = Math.min(1, c.flat + 0.09); this.draw(c, a); } g.visible = Math.abs(g.position.x - cam.x) + Math.abs(g.position.z - cam.z) < this.range; c.model.far(Math.hypot(g.position.x - cam.x, g.position.z - cam.z) > this.sharp); if (c.awake) this.draw(c, a); } }
 }
 /** Panels and wheels thrown at once at most, and per second after that. */
 const BURST = 10, PER_SECOND = 5, MASS = 1250, /** s a car stays the player's fault after it came to rest */ BLAME = 6;
