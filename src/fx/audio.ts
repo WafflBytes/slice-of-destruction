@@ -187,8 +187,8 @@ export class GameAudio {
   }
   /** Tune the metal instruments ahead of time, so that the switch itself costs nothing. */
   tuneUp(): void { metal(); }
-  /** From the next beat on the band plays the very same tune as metal, and stays that way. */
-  heavy(): void { if (this.metal) return; this.metal = metal(); this.band?.heavy(this.metal, this.radioWant ? this.now : 0); }
+  /** The band carries on with the very same tune as metal (from the next beat), or goes back to its old self (from the next bar). */
+  heavy(on = true): void { if (on === !!this.metal) return; this.metal = on ? metal() : null; this.band?.heavy(this.metal, this.radioWant ? this.now : 0); }
   /** Offline rendering has no timers: schedule the radio up to a time by hand. */
   prerollRadio(until: number): void { this.band?.pump(until, 0); }
 }
@@ -202,7 +202,7 @@ interface Plan { surf: boolean; key: number; step: number; form: ('A' | 'B' | 'V
 /** One bar as it was handed to the speakers. */
 interface Bar { P: Plan; bar: number; t0: number; st: number }
 class Band {
-  next = 0; warp = 1; private song = 0; private bar = 0; private r: Rng; private live = new Map<AudioBufferSourceNode, { g: GainNode; t: number }>(); private plan!: Plan; private metal: Metal | null = null; private past: Bar[] = [];
+  next = 0; warp = 1; private song = 0; private bar = 0; private r: Rng; private live = new Map<AudioBufferSourceNode, { g: GainNode; t: number }>(); private plan!: Plan; private metal: Metal | null = null; private past: Bar[] = []; private from = 0;
   constructor(private ctx: BaseAudioContext, private out: AudioNode, private stacks: Stacks, private b: Bank, seed: number) { this.r = new Rng(seed + 3); this.compose(); }
   private compose() {
     const r = this.r, surf = this.song++ % 3 === 2, key = r.pick([57, 59, 62, 64, 55]); const pick = (a: string[]) => r.pick(a).split(' ').map(x => CH[x]); const A = pick(surf ? PROG.surfA : PROG.tarA), B = pick(surf ? PROG.surfB : PROG.tarB);
@@ -217,25 +217,30 @@ class Band {
       for (let s = 0; s < n; s++) { if (!R[s]) continue; const strong = s % (surf ? 4 : 3) === 0; if (strong) deg = snap(deg, c); if (cad && s >= (surf ? 4 : 3)) deg = 7; let m = at(deg); if (c.t.includes(11) && ((m % 12) + 12) % 12 === 10) m += 1; out.push({ s, d: R[s], m, v: strong ? 1 : 0.7 }); deg += S[s]; if (deg > 12 + lift) deg -= 3; if (deg < 4) deg += 3; } return out; });
   }
   private hit(buf: Buf, t: number, v: number, rate = 1, dur = 0, to = this.out) {
-    const c = this.ctx, s = c.createBufferSource(), g = c.createGain(); s.buffer = toBuffer(buf); s.playbackRate.value = rate * this.warp; g.gain.setValueAtTime(v, t); if (dur) g.gain.setTargetAtTime(0, t + dur, 0.03); s.connect(g); g.connect(to); s.start(t); if (dur) s.stop(t + dur + 0.2); this.live.set(s, { g, t }); s.onended = () => { s.disconnect(); g.disconnect(); this.live.delete(s); };
+    if (t < this.from) return; const c = this.ctx, s = c.createBufferSource(), g = c.createGain(); s.buffer = toBuffer(buf); s.playbackRate.value = rate * this.warp; g.gain.setValueAtTime(v, t); if (dur) g.gain.setTargetAtTime(0, t + dur, 0.03); s.connect(g); g.connect(to); s.start(t); if (dur) s.stop(t + dur + 0.2); this.live.set(s, { g, t }); s.onended = () => { s.disconnect(); g.disconnect(); this.live.delete(s); };
   }
   private tone(set: Map<number, Buf>, m: number, t: number, v: number, dur = 0, to = this.out) { let k = 0, d = 99; for (const q of set.keys()) if (Math.abs(q - m) < d) { d = Math.abs(q - m); k = q; } this.hit(set.get(k)!, t, v, midi(m) / midi(k), dur, to); }
   stop() { this.past.length = 0; for (const s of this.live.keys()) try { s.stop(this.ctx.currentTime + 0.25); } catch { /* not started */ } }
-  /** Hand the tune over on the next strong beat: what the old line-up has already queued from there on is taken back and played again on the new instruments. */
-  heavy(kit: Metal, now: number) {
+  /** Hand the tune over on the next strong beat, or bar on the way back: what the old line-up has already queued from there on is taken back and played again on the new instruments. */
+  heavy(kit: Metal | null, now: number) {
     this.metal = kit; const on = this.past.filter(b => b.t0 + b.st * (b.P.surf ? 8 : 6) > now + 0.05); if (!now || !on.length) return;
-    let at = on[on.length - 1].t0 + on[on.length - 1].st * (on[on.length - 1].P.surf ? 8 : 6), from = on[0]; find: for (const b of on) for (let s = 0; s < (b.P.surf ? 8 : 6); s += b.P.surf ? 2 : 3) if (b.t0 + s * b.st > now + 0.05) { at = b.t0 + s * b.st; from = b; break find; }
-    for (const [s, n] of this.live) if (n.t > at - 0.02) try { s.stop(now); } catch { /* not started */ } else n.g.gain.setTargetAtTime(0, at - 0.01, 0.02);
+    let at = on[on.length - 1].t0 + on[on.length - 1].st * (on[on.length - 1].P.surf ? 8 : 6), from = on[0]; find: for (const b of on) for (let s = 0; s < (b.P.surf ? 8 : 6); s += !kit ? 8 : b.P.surf ? 2 : 3) if (b.t0 + s * b.st > now + 0.05) { at = b.t0 + s * b.st; from = b; break find; }
+    for (const [s, n] of this.live) if (n.t > at - 0.02) try { s.stop(now); } catch { /* not started */ } else n.g.gain.setTargetAtTime(0, at - 0.01, kit ? 0.02 : 0.14);
+    if (!kit) { this.from = at - 0.002; for (const b of on) this.plain(b); this.from = 0; return; }
     for (let t = at - from.st / 2, k = 0; t > now + 0.03 && k < 6; t -= from.st / 2, k++) this.hit(kit.snare, t, 0.75 - k * 0.09, 1 - k * 0.04, 0, this.stacks.mid); // a fill up to the beat
     for (const b of on) this.thrash(b, kit, at - 0.002); this.hit(kit.crash, at, 0.6, 1, 0, this.stacks.mid);
   }
   pump(until: number, now: number) { if (this.next < now) this.next = now + 0.05; let guard = 0; while (this.next < until && guard++ < 200) this.play(); }
   private play() {
-    const P = this.plan, sec = Math.floor(this.bar / 8), part = P.form[sec], i = this.bar % 8; if (!part) { this.next += P.step * 6; this.compose(); return; }
-    const c = part === 'B' ? P.ch.B[i] : P.ch.A[i], mel = part === 'V' ? null : P.mel[part][i], st = P.step / this.warp, n = P.surf ? 8 : 6, r = this.r, t0 = this.next, T = (s: number) => t0 + s * st + r.range(0, 0.006), b = this.b, last = sec === P.form.length - 1 && i === 7, second = sec > 0 && P.form[sec - 1] === part;
+    const P = this.plan, st = P.step / this.warp; if (this.bar >= P.form.length * 8) { this.next += P.step * 6; this.compose(); return; }
+    const b: Bar = { P, bar: this.bar++, t0: this.next, st }; this.past.push(b); if (this.past.length > 5) this.past.shift(); this.next += st * (P.surf ? 8 : 6); if (this.metal) this.thrash(b, this.metal, 0); else this.plain(b);
+  }
+  /** One bar on accordion, mandolin and tambourine, or on the surf guitar. */
+  private plain({ P, bar, t0, st }: Bar) {
+    const sec = Math.floor(bar / 8), part = P.form[sec], i = bar % 8;
+    const c = part === 'B' ? P.ch.B[i] : P.ch.A[i], mel = part === 'V' ? null : P.mel[part][i], r = this.r, T = (s: number) => t0 + s * st + r.range(0, 0.006), b = this.b, last = sec === P.form.length - 1 && i === 7, second = sec > 0 && P.form[sec - 1] === part;
     const low = (s: number) => { let m = P.key - 24 + s; while (m > 52) m -= 12; while (m < 36) m += 12; return m; }, near = (s: number, lo: number) => { let m = P.key + s; while (m >= lo + 12) m -= 12; while (m < lo) m += 12; return m; };
-    this.past.push({ P, bar: this.bar, t0, st }); if (this.past.length > 5) this.past.shift(); if (this.metal) { this.thrash(this.past[this.past.length - 1], this.metal, 0); this.next += st * n; this.bar++; return; }
-    if (last) { this.tone(b.bass, low(0), t0, 0.6); for (const x of CH.i.t) { this.tone(b.reed, near(x, 57), t0, 0.16, st * 2.5); this.tone(b.mando, near(x, 67), t0 + 0.02, 0.3); } this.hit(b.tamb, t0, 0.4); this.next += st * n; this.bar++; return; }
+    if (last) { this.tone(b.bass, low(0), t0, 0.6); for (const x of CH.i.t) { this.tone(b.reed, near(x, 57), t0, 0.16, st * 2.5); this.tone(b.mando, near(x, 67), t0 + 0.02, 0.3); } this.hit(b.tamb, t0, 0.4); return; }
     if (!P.surf) { // tarantella: oom-pah-pah twice a bar, tambourine shakes, bellows on the off-beats
       this.tone(b.bass, low(c.root), T(0), 0.62); this.tone(b.bass, low(c.root + 7), T(3), 0.5); for (const s of [1, 2, 4, 5]) for (const x of c.t) this.tone(b.reed, near(x, 57), T(s), 0.052, st * 0.62); for (let s = 0; s < 6; s++) this.hit(b.tamb, T(s), s % 3 === 0 ? 0.2 : 0.09); this.hit(b.tap, T(0), 0.3); this.hit(b.brush, T(3), 0.22);
       for (const q of mel ?? []) { const m = P.key + 12 + q.m; this.tone(b.mando, m, T(q.s), 0.42 * q.v); if (q.d > 1) for (let k = 1; k < q.d * 2; k++) this.tone(b.mando, m, t0 + (q.s + k / 2) * st, 0.2 * q.v); if (second) this.tone(b.reed, m - 12, T(q.s), 0.12 * q.v, q.d * st * 0.85); } // long notes are tremolo-picked
@@ -244,7 +249,6 @@ class Band {
       for (let s = 0; s < 8; s++) this.tone(b.bass, low(c.root + [0, 0, 7, 7, 12, 12, 7, 7][s]), T(s), s % 2 ? 0.34 : 0.5); for (const s of [0, 4]) this.hit(b.tap, T(s), 0.42, 0.7); for (const s of [2, 3, 6]) this.hit(b.brush, T(s), s === 3 ? 0.2 : 0.4, 0.9); for (let s = 0; s < 8; s += 2) this.hit(b.tamb, T(s + 1), 0.08); for (const x of c.t) this.tone(b.reed, near(x, 60), T(2), 0.045, st * 0.8), this.tone(b.reed, near(x, 60), T(6), 0.045, st * 0.8);
       for (const q of mel ?? []) { const m = P.key + q.m; this.tone(b.twang, m, T(q.s), 0.46 * q.v, q.d * st + 0.18); if (second) this.tone(b.mando, m + 12, T(q.s), 0.16 * q.v); } if (!mel) for (let s = 0; s < 8; s++) this.tone(b.twang, near(c.t[[0, 1, 2, 1, 0, 2, 1, 2][s]], 55), T(s), 0.26, st + 0.1);
     }
-    this.next += st * n; this.bar++;
   }
   /** The same bar for two rhythm guitars, bass, double kick and a lead that carries the melody. Nothing before `from` is played. */
   private thrash({ P, bar, t0, st }: Bar, k: Metal, from: number) {
