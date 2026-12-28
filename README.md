@@ -13,7 +13,7 @@ house up and it comes down.
 self-contained file of about 5 MB and needs no server or internet connection.
 
 Use Chrome or Edge on a computer with a keyboard or gamepad; there are no touch controls. A desktop graphics card is
-recommended. If the game runs slowly, lower the picture quality in Settings.
+recommended. The game picks a picture quality that suits your graphics card; you can change it in Settings.
 
 - **Start shift:** deliver hot pizzas before the clock runs out. Each delivery adds a few seconds, and fewer after every trip. When the bag is empty, go back to the pizzeria for more.
 - **Free roam:** the same town without a clock. Choose Clock out in the pause menu to see your receipt.
