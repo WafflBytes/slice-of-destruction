@@ -20,6 +20,7 @@ export class Environment {
   /** Extra airborne dust around the camera 0..1 (set by Particles): makes light shafts visible. */ dustiness = 0;
   /** What the camera looks at (the car): puffs in between are thinned out. */ readonly focus = new THREE.Vector3();
   /** false: nothing is thinned out (hood and title cameras). */ focusOn = true;
+  /** Runs once the camera and the shadow cascades of this frame are final: the place to cull. */ beforeRender: () => void = () => { };
   readonly pipeline: Pipeline; readonly shadows: Cascades;
   private punch = 0; private quad: Quad; private sky: Sky; private size = new THREE.Vector2(); private haze = 0; private tmp = new THREE.Vector3(); private done = new WeakSet<THREE.Material>(); private atlas: THREE.Material | null = null;
 
@@ -68,6 +69,7 @@ export class Environment {
   render(dt: number): void {
     const p = this.pipeline; this.renderer.getDrawingBufferSize(this.size); p.speed = THREE.MathUtils.clamp(this.speed, 0, 1); p.kick = this.punch; p.exposure = this.exposure; p.dust = 0.030 * this.haze; this.focusView(p.focus);
     if (this.shadows.stale) this.shadows.update(this.camera, this.focus); // quality changed while paused
+    this.beforeRender();
     p.render(this.scene, this.camera, dt, this.size);
   }
 

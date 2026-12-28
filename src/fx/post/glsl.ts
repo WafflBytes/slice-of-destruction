@@ -46,6 +46,7 @@ vec4 envFogAt(vec3 v, float camY, float density) {
 /** 5x5 tent-weighted PCF with 9 hardware bilinear taps (after I. Castano). Noise free, so it needs no temporal filter. */
 export const PCF = /* glsl */`
 float envPcf(mediump sampler2DShadow m, vec2 size, vec3 p) {
+  if (size.x < 1600.0) { vec2 h = 0.75 / size; return 0.25 * (texture(m, vec3(p.xy + h, p.z)) + texture(m, vec3(p.xy - h, p.z)) + texture(m, vec3(p.xy + vec2(h.x, -h.y), p.z)) + texture(m, vec3(p.xy + vec2(-h.x, h.y), p.z))); } // light quality
   vec2 uv = p.xy * size, base = floor(uv + 0.5); float s = uv.x + 0.5 - base.x, t = uv.y + 0.5 - base.y; base = (base - 0.5) / size; vec2 px = 1.0 / size;
   vec3 uw = vec3(4.0 - 3.0 * s, 7.0, 1.0 + 3.0 * s), vw = vec3(4.0 - 3.0 * t, 7.0, 1.0 + 3.0 * t);
   vec3 u = vec3((3.0 - 2.0 * s) / uw.x - 2.0, (3.0 + s) / uw.y, s / uw.z + 2.0) * px.x + base.x, v = vec3((3.0 - 2.0 * t) / vw.x - 2.0, (3.0 + t) / vw.y, t / vw.z + 2.0) * px.y + base.y;
@@ -82,7 +83,7 @@ const DIR_BLOCK = /* glsl */`
   // One sun, three shadow maps: lights 1 and 2 only carry the maps of the far cascades.
   getDirectionalLightInfo( directionalLights[ 0 ], directLight );
   if ( receiveShadow && dot( geometryNormal, directLight.direction ) > -0.05 ) directLight.color *= envSunShadow();
-  RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+  if ( directLight.color.r > 0.0 ) RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
   #if NUM_DIR_LIGHTS > 3
   #pragma unroll_loop_start
   for ( int i = 3; i < NUM_DIR_LIGHTS; i ++ ) {
@@ -103,6 +104,8 @@ export function installChunks() {
   const key = '#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )';
   if (!C.lights_fragment_begin.includes(key)) console.error('[env] three.js light chunk changed: cascaded shadows disabled');
   C.lights_fragment_begin = C.lights_fragment_begin.replace(key, DIR_BLOCK);
+  // The lamps only reach a few metres: most pixels are out of range of all of them and need not work out what they would reflect.
+  { const at = C.lights_fragment_begin.indexOf('getPointLightInfo('), call = C.lights_fragment_begin.indexOf('RE_Direct( directLight', at); if (at < 0 || call < 0) console.error('[env] three.js light chunk changed: lamps cost more than they should'); else C.lights_fragment_begin = C.lights_fragment_begin.slice(0, call) + 'if ( directLight.visible ) ' + C.lights_fragment_begin.slice(call); }
   C.fog_pars_vertex = `#ifdef USE_FOG\n varying float vFogDepth; varying vec4 vEnvFog;\n#endif`;
   C.fog_vertex = `#ifdef USE_FOG\n vFogDepth = - mvPosition.z; vEnvFog = vec4( mvPosition.xyz * mat3( viewMatrix ), - dot( viewMatrix[ 1 ].xyz, viewMatrix[ 3 ].xyz ) );\n#endif`;
   C.fog_pars_fragment = `#ifdef USE_FOG\n uniform vec3 fogColor; varying float vFogDepth; varying vec4 vEnvFog;\n #ifdef FOG_EXP2\n uniform float fogDensity;\n #else\n uniform float fogNear; uniform float fogFar;\n #endif\n${ATMOS}\n#endif`;

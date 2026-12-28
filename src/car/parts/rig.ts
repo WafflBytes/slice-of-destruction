@@ -1,6 +1,8 @@
 /** Template geometry (shared by all cars of a kind) and the per-car instance that can be dented, stripped and repaired. */
 import * as THREE from 'three';
 import type { V3 } from '../../core/math.ts';
+import { simplify } from '../../core/lod.ts';
+import { CASTER_LAYER } from '../../fx/post/csm.ts';
 import { Buf } from './geo.ts';
 import { carMaterial, Glow, glassMaterial } from './paint.ts';
 import type { CarSpec, Shell } from './shell.ts';
@@ -12,7 +14,17 @@ interface Range { v0: number; v1: number; i0: number; i1: number }
 export interface PartT { name: string; o: Range; g: Range; min: V3; max: V3 }
 export interface PaneT { name: string; part: number; r: Range; min: V3; max: V3; c: V3 }
 export interface WheelT { l: THREE.BufferGeometry; r: THREE.BufferGeometry }
-export interface Template { spec: CarSpec; opaque: Layer; glass: Layer; parts: PartT[]; panes: PaneT[]; wheel: WheelT; hulls: V3[][]; height: number; driver: THREE.BufferGeometry | null }
+export interface Template { spec: CarSpec; opaque: Layer; glass: Layer; parts: PartT[]; panes: PaneT[]; wheel: WheelT; hulls: V3[][]; height: number; driver: THREE.BufferGeometry | null; /** coarse index lists: outline for shadows, body and wheel as seen from afar */ low?: { cast: THREE.BufferAttribute; castWheel: THREE.BufferAttribute[]; body: THREE.BufferGeometry; wheel: THREE.BufferGeometry[]; /** for a body with dents: no triangle spans two parts */ live: Uint32Array } }
+
+/** Same vertices, other index. */
+export const reindex = (g: THREE.BufferGeometry, index: THREE.BufferAttribute): THREE.BufferGeometry => { const r = new THREE.BufferGeometry(); for (const k in g.attributes) r.setAttribute(k, g.attributes[k]); r.setIndex(index); r.boundingSphere = g.boundingSphere; return r; };
+export const coarse = (g: THREE.BufferGeometry, cell: number, key?: (i: number) => number) => new THREE.BufferAttribute(simplify(g.attributes.position.array, g.index!.array, cell, key), 1);
+/** Keeps faces of different direction, colour and material apart. */
+const look = (g: THREE.BufferGeometry) => { const n = g.attributes.normal.array, c = g.attributes.aCol.array, m = g.attributes.aMat.array; return (i: number) => { const x = n[i * 3], y = n[i * 3 + 1], z = n[i * 3 + 2], a = Math.abs(x), b = Math.abs(y), e = Math.abs(z); return (a > b && a > e ? (x > 0 ? 0 : 1) : b > e ? (y > 0 ? 2 : 3) : z > 0 ? 4 : 5) + 6 * ((c[i * 4] >> 5) + 8 * (c[i * 4 + 1] >> 5) + 64 * (c[i * 4 + 2] >> 5) + 512 * c[i * 4 + 3] + 131072 * m[i * 4]); }; };
+/** Which part a vertex belongs to, 0 = the shell. */
+const partOf = (t: Template) => { const p = new Uint8Array(t.opaque.geo.attributes.position.count); t.parts.forEach((q, i) => p.fill(i + 1, q.o.v0, q.o.v1)); return p; };
+const apart = (t: Template) => { const l = look(t.opaque.geo), p = partOf(t); return (i: number) => l(i) * 64 + p[i]; };
+const lowOf = (t: Template) => t.low ??= { live: coarse(t.opaque.geo, 0.035, apart(t)).array as Uint32Array, cast: coarse(t.opaque.geo, 0.07), castWheel: [coarse(t.wheel.l, 0.09), coarse(t.wheel.r, 0.09)], body: reindex(t.opaque.geo, coarse(t.opaque.geo, 0.045, look(t.opaque.geo))), wheel: [t.wheel.l, t.wheel.r].map(w => reindex(w, coarse(w, 0.05, look(w)))) };
 
 const hash = (x: number, y: number, z: number) => { let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 1274126177); h = Math.imul(h ^ (h >>> 13), 1103515245); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 function vnoise(x: number, y: number, z: number) { const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z), u = x - i, v = y - j, w = z - k; const f = (t: number) => t * t * (3 - 2 * t), a = f(u), b = f(v), c = f(w); const L = (p: number, q: number, t: number) => p + (q - p) * t; return L(L(L(hash(i, j, k), hash(i + 1, j, k), a), L(hash(i, j + 1, k), hash(i + 1, j + 1, k), a), b), L(L(hash(i, j, k + 1), hash(i + 1, j, k + 1), a), L(hash(i, j + 1, k + 1), hash(i + 1, j + 1, k + 1), a), b), c); }
@@ -87,17 +99,24 @@ export class CarBody {
   readonly materials: THREE.Material[];
   private readonly paint; private readonly wheelMat; private readonly glass; private readonly mesh: THREE.Mesh; private readonly gmesh: THREE.Mesh;
   private o: Live | null = null; private g: Live | null = null; private hp: Float32Array; private state: Uint8Array; private pane: Float32Array; private loose: Loose[] = []; private pending: number[] = []; private shards: V3[] = []; private stamp = 0; private broken = new Set<Glow>(); private lights = [false, false, false]; private touched: Int32Array | null = null; private driver: THREE.Mesh | null = null; private ding = 0; private readonly dusty: boolean;
-  private readonly t: Template;
+  private readonly t: Template; private readonly shade: THREE.Mesh; /** drawn with few triangles */ private low = false; private lowGeo: THREE.BufferGeometry | null = null;
 
   constructor(t: Template, color: number, precopy = false) {
     this.t = t; this.dusty = precopy; const s = t.spec; this.paint = carMaterial(color, precopy ? 0.35 : 0.22); this.wheelMat = carMaterial(color, 0); this.glass = glassMaterial(); this.materials = [this.paint, this.wheelMat, this.glass];
-    this.mesh = new THREE.Mesh(t.opaque.geo, this.paint); this.mesh.castShadow = this.mesh.receiveShadow = true; this.gmesh = new THREE.Mesh(t.glass.geo, this.glass); this.gmesh.renderOrder = 6; this.group.add(this.mesh, this.gmesh);
-    for (const [z, d] of [[s.zf, 1], [s.zf, -1], [s.zr, 1], [s.zr, -1]]) { const w = new THREE.Mesh(d > 0 ? t.wheel.l : t.wheel.r, this.wheelMat); w.castShadow = w.receiveShadow = true; w.position.set(d * s.track / 2, s.wheelR, z); this.wheels.push(w); this.group.add(w); }
+    this.mesh = new THREE.Mesh(t.opaque.geo, this.paint); this.mesh.receiveShadow = true; const L = lowOf(t), cast = (g: THREE.BufferGeometry, i: THREE.BufferAttribute, m: THREE.Material) => { const c = new THREE.Mesh(reindex(g, i), m); c.castShadow = true; c.layers.set(CASTER_LAYER); return c; }; this.shade = cast(t.opaque.geo, L.cast, this.paint); this.mesh.add(this.shade); this.gmesh = new THREE.Mesh(t.glass.geo, this.glass); this.gmesh.renderOrder = 6; this.group.add(this.mesh, this.gmesh);
+    for (const [z, d] of [[s.zf, 1], [s.zf, -1], [s.zr, 1], [s.zr, -1]]) { const w = new THREE.Mesh(d > 0 ? t.wheel.l : t.wheel.r, this.wheelMat); w.receiveShadow = true; w.add(cast(d > 0 ? t.wheel.l : t.wheel.r, L.castWheel[d > 0 ? 0 : 1], this.wheelMat)); w.position.set(d * s.track / 2, s.wheelR, z); this.wheels.push(w); this.group.add(w); }
     this.spec = { wheelBase: s.zf - s.zr, track: s.track, wheelRadius: s.wheelR, wheelWidth: s.wheelW, hubY: s.wheelR, length: s.F - s.R, width: (s.W + s.flare) * 2, height: t.height, hulls: t.hulls };
     this.hp = new Float32Array(t.parts.length); this.state = new Uint8Array(t.parts.length); this.pane = new Float32Array(t.panes.length); if (precopy) this.wake(); this.setLights(false, false, false);
   }
-  private wake() { if (this.o) return; this.o = live(this.t.opaque); this.g = live(this.t.glass); this.mesh.geometry = this.o.geo; this.gmesh.geometry = this.g.geo; this.touched = new Int32Array(Math.max(this.o.pos.length, this.g.pos.length) / 3); }
+  private wake() { if (this.o) return; this.o = live(this.t.opaque); this.g = live(this.t.glass); this.lowGeo = reindex(this.o.geo, new THREE.BufferAttribute(lowOf(this.t).live.slice(), 1)); this.mesh.geometry = this.low ? this.lowGeo : this.o.geo; this.shade.geometry = reindex(this.o.geo, lowOf(this.t).cast); this.gmesh.geometry = this.g.geo; this.touched = new Int32Array(Math.max(this.o.pos.length, this.g.pos.length) / 3); }
 
+  /** Fewer triangles for a car in the distance. */
+  /** Shadows from the full mesh, as sharp as the finest shadow map can show them, or from the coarse one. */
+  crisp(on: boolean) { for (const m of [this.mesh, ...this.wheels as THREE.Mesh[]]) { m.castShadow = on; for (const c of m.children) if (c.layers.mask === 1 << CASTER_LAYER) c.visible = !on; } }
+  far(on: boolean) {
+    if (on === this.low) return; this.low = on; const t = this.t, L = lowOf(t); this.mesh.geometry = this.o ? (on ? this.lowGeo! : this.o.geo) : on ? L.body : t.opaque.geo;
+    this.wheels.forEach((w, i) => { const s = i % 2; (w as THREE.Mesh).geometry = on ? L.wheel[s] : s ? t.wheel.r : t.wheel.l; });
+  }
   setLights(head: boolean, brake: boolean, reverse: boolean) {
     this.lights = [head, brake, reverse]; if (head && this.t.driver && !this.driver) { const d = this.driver = new THREE.Mesh(this.t.driver, this.wheelMat); d.castShadow = d.receiveShadow = true; this.group.add(d); } const u = this.paint.car.uGlow.value, k = (g: Glow, v: number) => { u[g] = this.broken.has(g) ? 0 : v; };
     k(Glow.HeadL, head ? 7 : 0); k(Glow.HeadR, head ? 7 : 0); const t = (head ? 0.7 : 0.05) + (brake ? 2.9 : 0); k(Glow.TailL, t); k(Glow.TailR, t); k(Glow.RevL, reverse ? 2.4 : 0); k(Glow.RevR, reverse ? 2.4 : 0); u[Glow.Sign] = 0.9; u[Glow.Amber] = 0.03;
@@ -174,6 +193,7 @@ export class CarBody {
       const I = new Uint32Array(r.i1 - r.i0); for (let k = 0; k < I.length; k++) I[k] = L.t.idx[r.i0 + k] - r.v0; g.setIndex(new THREE.BufferAttribute(n > 65535 ? I : Uint16Array.from(I), 1)); g.computeBoundingSphere();
       L.idx.fill(0, r.i0, r.i1); L.geo.index!.addUpdateRange(r.i0, r.i1 - r.i0); L.geo.index!.needsUpdate = true; return new THREE.Mesh(g, mat);
     };
+    const li = this.lowGeo!.index!, la = li.array; for (let k = 0; k < la.length; k += 3) if (la[k] >= q.o.v0 && la[k] < q.o.v1) la[k] = la[k + 1] = la[k + 2] = 0; li.needsUpdate = true;
     const m = cut(this.o!, q.o, this.paint); m.castShadow = m.receiveShadow = true; if (q.g.v1 > q.g.v0) { const gm = cut(this.g!, q.g, this.glass); gm.renderOrder = 6; m.add(gm); }
     m.name = q.name; this.group.updateWorldMatrix(true, false); new THREE.Matrix4().multiplyMatrices(this.group.matrixWorld, new THREE.Matrix4().makeTranslation(...c)).decompose(m.position, m.quaternion, m.scale); this.loose.push({ mesh: m, half: [(mx[0] - mn[0]) / 2, (mx[1] - mn[1]) / 2, (mx[2] - mn[2]) / 2], mass: b.mass, name: q.name });
   }
@@ -183,6 +203,6 @@ export class CarBody {
 
   repair() {
     this.damage = 0; this.ding = 0; this.paint.car.uDust.value = 0; this.hp.fill(0); this.state.fill(0); this.pane.fill(0); this.broken.clear(); this.loose = []; this.pending.length = 0; this.shards = []; this.setLights(...(this.lights as [boolean, boolean, boolean])); if (!this.o) return;
-    for (const L of [this.o, this.g!]) { L.pos.set(L.t.pos); L.rest.set(L.t.pos); L.nrm.set(L.t.nrm); L.na.set(L.t.nrm); L.gn.set(L.t.gn); L.dmg.fill(0); L.mat.set(L.t.mat); L.col.set(L.t.col); L.idx.set(L.t.idx); for (const k of DYN) { const a = L.geo.attributes[k] as THREE.BufferAttribute; a.clearUpdateRanges(); a.needsUpdate = true; } L.geo.index!.clearUpdateRanges(); L.geo.index!.needsUpdate = true; }
+    for (const L of [this.o, this.g!]) { L.pos.set(L.t.pos); L.rest.set(L.t.pos); L.nrm.set(L.t.nrm); L.na.set(L.t.nrm); L.gn.set(L.t.gn); L.dmg.fill(0); L.mat.set(L.t.mat); L.col.set(L.t.col); L.idx.set(L.t.idx); for (const k of DYN) { const a = L.geo.attributes[k] as THREE.BufferAttribute; a.clearUpdateRanges(); a.needsUpdate = true; } L.geo.index!.clearUpdateRanges(); L.geo.index!.needsUpdate = true; } this.lowGeo!.index!.array.set(lowOf(this.t).live); this.lowGeo!.index!.needsUpdate = true;
   }
 }

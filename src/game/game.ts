@@ -8,7 +8,7 @@ import { type V3, clamp, lerp, smooth } from '../core/math.ts';
 import { FIXED_DT, Layer, Physics } from '../core/physics.ts';
 import { StructRenderer, structUniforms } from '../core/structRender.ts';
 import { GameAudio } from '../fx/audio.ts';
-import { Environment } from '../fx/env.ts';
+import { Environment, type Quality } from '../fx/env.ts';
 import { Particles } from '../fx/particles.ts';
 import { Hud, type HudState } from '../ui/hud.ts';
 import { Ground } from '../world/ground.ts';
@@ -20,6 +20,14 @@ import { type Order, Orders, rankFor } from './orders.ts';
 import { type Resident, Residents } from './residents.ts';
 import { type Home, type PropTag, Town } from './town.ts';
 
+/** Rendering resolution relative to what the picture quality asks for: goes down step by step while the graphics card cannot keep up. */
+const SCALES = [1, 0.85, 0.72, 0.6];
+/** A sensible first picture quality: graphics built into the processor get the light one. */
+function guessQuality(r: THREE.WebGLRenderer): Quality {
+  const gl = r.getContext(), x = gl.getExtension('WEBGL_debug_renderer_info'), n = String(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  if (/nvidia|geforce|quadro|radeon (rx|pro)|\barc\b/i.test(n)) return /quadro|\bmx ?\d|gt ?\d{3}\b|gtx ?[4-9]\d\d\b/i.test(n) ? 1 : 2;
+  return /intel|radeon|adreno|mali|swiftshader|basic render|llvmpipe/i.test(n) ? 0 : 2;
+}
 const CAPACITY = 262144; const G = 9.81;
 interface Loose { o: THREE.Object3D; body: any; bp: number; mp: number; order: Order | null; t: number; box: boolean; v: V3; still: number; told?: boolean }
 type CamMode = 'chase' | 'far' | 'hood';
@@ -40,7 +48,7 @@ export class Game {
   async load() {
     const tick = (p: number, l: string) => { this.hud.setLoading(p, l); return new Promise<void>(r => { let done = false; const f = () => { if (!done) { done = true; r(); } }; requestAnimationFrame(() => setTimeout(f)); setTimeout(f, 60); }); };
     this.hud.screen('loading'); await tick(0.02, 'Preheating'); const S = this.hud.settings;
-    const r = this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: false, powerPreference: 'high-performance', stencil: false }); r.setPixelRatio(Math.min(devicePixelRatio, 1.5)); r.setSize(innerWidth, innerHeight, false); r.shadowMap.enabled = true; r.info.autoReset = false;
+    const r = this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: false, powerPreference: 'high-performance', stencil: false }); r.setPixelRatio(Math.min(devicePixelRatio, 1.5)); r.setSize(innerWidth, innerHeight, false); r.shadowMap.enabled = true; r.info.autoReset = false; r.debug.checkShaderErrors = import.meta.env.DEV; if (!S.picked) S.quality = guessQuality(r);
     this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix();
     this.env = new Environment(r, this.scene, this.camera, S.quality); this.env.prewarm(); await tick(0.08, 'Mixing paint'); const tex = buildTextures(r); await tick(0.18, 'Tossing dough');
     this.ph = await Physics.create(); this.sr = new StructRenderer(CAPACITY, tex); this.scene.add(this.sr.group); this.fx = new Particles(S.quality); this.scene.add(this.fx.group);
@@ -59,7 +67,7 @@ export class Game {
     this.model = buildDeliveryCar(); this.scene.add(this.model.group); const sp = PIZZERIA.spawn; this.car = new Vehicle(this.ph, this.model.spec, [sp.x, 0.05, sp.z], sp.yaw, (x, z) => this.ground.surfaceAt(x, z)); this.model.setLights(true, false, false);
     for (let i = 0; i < 4; i++) { const l = new THREE.PointLight(0xffc98a, 0, 9, 1.6); l.position.set(0, -50, 0); this.lamps.push(l); this.scene.add(l); } this.buildMarker();
     const mats = new Set<THREE.Material>([...this.sr.materials, ...this.town.slabs.materials, ...this.ground.materials, ...this.model.materials]); for (const c of this.cars.list) for (const m of c.model.materials) mats.add(m); for (const p of this.res.list) for (const m of p.person.materials) mats.add(m); this.env.register([...mats]);
-    await tick(0.93, 'Sharpening shadows'); this.wire(); this.applySettings(); this.camPos.set(sp.x - 16, 7, sp.z + 14); this.resetCamera(); this.res.update(0.016, this.carInfo(), this.camera.position); this.d.frame(1); this.sr.flush(); this.env.focusOn = false; this.fx.attach(this.env); this.env.update(0.016, new THREE.Vector3(...this.car.pos)); await this.env.compile(); this.env.render(0.016); await tick(1, 'Order up');
+    await tick(0.93, 'Sharpening shadows'); this.wire(); this.applySettings(); this.camPos.set(sp.x - 16, 7, sp.z + 14); this.resetCamera(); this.res.update(0.016, this.carInfo(), this.camera.position); this.d.frame(1); this.sr.flush(); this.env.focusOn = false; this.fx.attach(this.env); this.env.beforeRender = () => this.sr.cull(this.camera, this.env.shadows); this.env.update(0.016, new THREE.Vector3(...this.car.pos)); await this.env.compile(); this.env.render(0.016); await tick(1, 'Order up');
     this.last = performance.now(); this.renderer.setAnimationLoop(() => this.frame()); this.hud.screen('title');
   }
 
@@ -68,8 +76,18 @@ export class Game {
     const h = this.hud; h.onStart = m => this.started ? this.reload(m) : this.start(m); h.onClockOut = () => this.finish(); h.onUi = k => { if (k !== 'countdown') this.audio.ui(k); }; h.onResume = () => this.pause(false); h.onRestart = () => this.reload(this.mode); h.onQuit = () => this.reload(null); h.onSettings = () => this.applySettings();
     document.addEventListener('visibilitychange', () => { if (document.hidden && this.playing && !this.paused) this.pause(true); }); addEventListener('pointerdown', () => this.audio.resume(), { once: false }); addEventListener('keydown', () => this.audio.resume());
   }
+  private scale = 0; private pace = 1 / 60; private paceT = 0; private best = 0;
+  private resolution() { this.renderer.setPixelRatio(Math.min(devicePixelRatio, [0.75, 1, 1.5][this.quality]) * SCALES[this.scale]); this.env.resize(innerWidth, innerHeight); }
+  /** Trades resolution for speed. dt = real time since the last frame, cpu = seconds of it spent in script: fewer pixels do not help a slow processor. */
+  private govern(dt: number, cpu: number) {
+    if (this.quality === 2 && this.hud.settings.picked) return; // asked for by hand: the full picture, whatever it costs
+    if (dt > 0.09 || document.hidden) dt = Math.min(dt, 0.09); this.pace += (dt - this.pace) * 0.04; this.paceT += dt; if (this.paceT < 2.5) return;
+    if (this.pace > 1 / 42 && cpu < this.pace * 0.6 && this.scale < SCALES.length - 1) { this.scale++; this.best = this.scale; } // too slow: remember that the step above was too much
+    else if (this.pace < 1 / 57 && this.scale > this.best && this.paceT > 12) this.scale--; else return;
+    this.paceT = 0; this.pace = 1 / 50; this.resolution();
+  }
   private applySettings() {
-    const s = this.hud.settings; if (s.quality !== this.quality) { this.quality = s.quality; this.renderer.setPixelRatio(Math.min(devicePixelRatio, [0.75, 1, 1.5][s.quality])); this.env.setQuality(s.quality); this.env.resize(innerWidth, innerHeight); }
+    const s = this.hud.settings; if (s.quality !== this.quality) { this.quality = s.quality; this.scale = this.best = 0; this.paceT = 0; this.pace = 1 / 60; this.env.setQuality(s.quality); this.resolution(); this.ground.setQuality(s.quality); this.res.range = [55, 80, 95][s.quality]; this.cars.range = [130, 200, 260][s.quality]; this.cars.sharp = [16, 32, Infinity][s.quality]; for (const o of [this.model, ...this.cars.list.map(c => c.model), ...this.res.list.map(r => r.person)]) o.crisp(s.quality === 2); }
     this.audio.setVolumes(s.master, s.music, s.sfx); }
   /** A fresh town is a fresh page: every brick has to go back where it was. */
   private reload(m: 'shift' | 'free' | null) { try { if (m) sessionStorage.setItem('sod-autostart', m); else sessionStorage.removeItem('sod-autostart'); } catch { /* private mode */ } location.reload(); }
@@ -168,7 +186,7 @@ export class Game {
   private prompt = '';
 
   /* ---------------- presentation ---------------- */
-  private buildMarker() { const g = this.marker; const mk = (geo: THREE.BufferGeometry, c: number, o: number, side: THREE.Side) => { const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side, blending: THREE.AdditiveBlending, uniforms: { c: { value: new THREE.Color(c) }, o: { value: o } }, vertexShader: 'varying vec2 u; void main(){ u=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }', fragmentShader: 'varying vec2 u; uniform vec3 c; uniform float o; void main(){ float a=pow(max(0.,1.-u.y),2.2); gl_FragColor=vec4(c*a*o,a*o); }' })); m.renderOrder = 8; g.add(m); }; mk(new THREE.CylinderGeometry(1.0, 1.0, 16, 28, 1, true).translate(0, 8, 0), 0xffb04a, 0.5, THREE.DoubleSide); mk(new THREE.CylinderGeometry(1.25, 1.05, 0.5, 40, 1, true).translate(0, 0.27, 0), 0xff7a3a, 1.6, THREE.DoubleSide); g.visible = false; this.scene.add(g); }
+  private buildMarker() { const g = this.marker; const mk = (geo: THREE.BufferGeometry, c: number, o: number, side: THREE.Side) => { const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side, forceSinglePass: true, blending: THREE.AdditiveBlending, uniforms: { c: { value: new THREE.Color(c) }, o: { value: o } }, vertexShader: 'varying vec2 u; void main(){ u=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }', fragmentShader: 'varying vec2 u; uniform vec3 c; uniform float o; void main(){ float a=pow(max(0.,1.-u.y),2.2); gl_FragColor=vec4(c*a*o,a*o); }' })); m.renderOrder = 8; g.add(m); }; mk(new THREE.CylinderGeometry(1.0, 1.0, 16, 28, 1, true).translate(0, 8, 0), 0xffb04a, 0.5, THREE.DoubleSide); mk(new THREE.CylinderGeometry(1.25, 1.05, 0.5, 40, 1, true).translate(0, 0.27, 0), 0xff7a3a, 1.6, THREE.DoubleSide); g.visible = false; this.scene.add(g); }
   private static V = new THREE.Vector3(); private static V2 = new THREE.Vector3();
   project(x: number, y: number, z: number) { const v = Game.V.set(x, y, z); const d = v.distanceTo(this.camera.position); v.project(this.camera); const behind = Game.V2.set(x, y, z).applyMatrix4(this.camera.matrixWorldInverse).z > 0; return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight, behind, dist: d }; }
   private target(): { x: number; y: number; z: number; label: string } | null {
@@ -212,7 +230,7 @@ export class Game {
     this.advance(dt, this.playing ? raw : { throttle: 0, brake: 0, steer: 0, handbrake: !this.playing, boost: false, slow: false, horn: false }); if (this.playing) {
       if (inp.hit('KeyF', 'Mouse0')) this.throwPizza(); if (inp.hit('Tab')) { this.orders.cycle(); this.audio.ui('select'); } for (let i = 0; i < 4; i++) if (inp.hit('Digit' + (i + 1))) { this.orders.pick(i); this.audio.ui('select'); } if (inp.hit('KeyC')) { const was = this.camMode; this.camMode = was === 'chase' ? 'far' : was === 'far' ? 'hood' : 'chase'; if (was === 'hood' || this.camMode === 'hood') this.env.cut(); } if (inp.hit('KeyR')) this.recover(); if (inp.hit('KeyM')) { this.radio = !this.radio; this.audio.radio(this.radio); }
     } if (raw.horn !== this.hornOn) { this.hornOn = raw.horn; this.audio.horn(raw.horn && this.playing); } inp.endFrame(); this.draw(dt);
-    const t = performance.now() - now; this.perf.frame = this.perf.frame * 0.95 + t * 0.05; if (t > this.perf.worst) this.perf.worst = t;
+    const t = performance.now() - now; if (this.playing) this.govern(dt, this.perf.frame / 1000); this.perf.frame = this.perf.frame * 0.95 + t * 0.05; if (t > this.perf.worst) this.perf.worst = t;
   }
   /** First press puts the car on its wheels; a second one soon after means it is really stuck, so it goes back to the nearest road. */
   private recover() {

@@ -45,7 +45,7 @@ export function carMaterial(paint: number, grime = 0.35): THREE.MeshPhysicalMate
 
 /** Glass attributes: aCol = tint rgb; aMat.x = distance to the frame / 0.25 m, .y = damage (0 fine, up to .95 cracked, 1 gone), .z = opacity, .w = lens (ribbed, clearer). */
 export function glassMaterial(): THREE.MeshPhysicalMaterial {
-  const m = new THREE.MeshPhysicalMaterial({ map: crackTexture(), roughness: 0.03, metalness: 0, ior: 1.52, transparent: true, side: THREE.DoubleSide, depthWrite: false, premultipliedAlpha: true, envMapIntensity: 1.25 });
+  const m = new THREE.MeshPhysicalMaterial({ map: crackTexture(), roughness: 0.03, metalness: 0, ior: 1.52, transparent: true, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false, premultipliedAlpha: true, envMapIntensity: 1.25 });
   m.forceSinglePass = true;
   m.onBeforeCompile = s => {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n attribute vec4 aCol; attribute vec4 aMat; varying vec3 vCol; varying vec4 vCm; varying vec3 vOb;').replace('#include <begin_vertex>', '#include <begin_vertex>\n vCol = aCol.rgb; vCm = aMat; vOb = position;');

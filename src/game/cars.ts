@@ -149,7 +149,9 @@ export class Cars {
   private draw(c: NpcCar, a: number) {
     const g = c.model.group, p = c.p0, q = c.p1; Cars.q0.set(p[3], p[4], p[5], p[6]); Cars.q1.set(q[3], q[4], q[5], q[6]); g.quaternion.copy(Cars.q0.slerp(Cars.q1, a)); Cars.v.set(0, -c.com[1] - (c.drop && c.drop * Math.max(0, 1 - 2 * (q[3] * q[3] + q[5] * q[5]))), 0).applyQuaternion(g.quaternion); g.position.set(p[0] + (q[0] - p[0]) * a + Cars.v.x, p[1] + (q[1] - p[1]) * a + Cars.v.y, p[2] + (q[2] - p[2]) * a + Cars.v.z); if (c.driver) for (const w of c.model.wheels) w.rotation.x = c.spin;
   }
-  frame(a: number, cam: THREE.Vector3) { this.cam.copy(cam); for (const c of this.list) { const g = c.model.group; g.visible = Math.abs(g.position.x - cam.x) + Math.abs(g.position.z - cam.z) < 260; if (c.awake) this.draw(c, a); } }
+  /** Cars further away than this are not drawn, m. */ range = 260;
+  /** Full detail up to this distance, m. */ sharp = 60;
+  frame(a: number, cam: THREE.Vector3) { this.cam.copy(cam); for (const c of this.list) { const g = c.model.group; g.visible = Math.abs(g.position.x - cam.x) + Math.abs(g.position.z - cam.z) < this.range; c.model.far(Math.hypot(g.position.x - cam.x, g.position.z - cam.z) > this.sharp); if (c.awake) this.draw(c, a); } }
 }
 /** Panels and wheels thrown at once at most, and per second after that. */
 const BURST = 10, PER_SECOND = 5, MASS = 1250, /** s a car stays the player's fault after it came to rest */ BLAME = 6;

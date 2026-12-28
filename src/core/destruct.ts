@@ -87,11 +87,14 @@ export class Destruction {
   private hullVol(_h: V3[], m: V3) { return Math.max(8 * m[0] * m[1] * m[2] * 0.75, 1e-5); }
 
   stream(x: number, z: number, speed: number) {
-    this.eye = [x, 0, z]; let quota = 260; const R = 14 + speed * 1.3;
+    this.eye = [x, 0, z]; let quota = 260; const t0 = performance.now(); const R = 14 + speed * 1.3;
     this.near(x, z, R, s => {
       if (s.loaded) return; if (!s.bodies) { s.bodies = new Array(s.bp.pieces.length).fill(null); s.cursor = 0; this.loadedSet.add(s); }
       const n = s.bp.pieces.length; const qy = Math.sin(s.yaw / 2), qw = Math.cos(s.yaw / 2);
+      // A house that is still a while away may take several steps, so that approaching a street does not make the picture stutter.
+      const wait = Math.hypot(s.x - x, s.z - z) - s.bp.radius > 5 + speed * 0.6;
       while (s.cursor < n && quota > 0) {
+        if (wait && s.cursor % 16 === 0 && performance.now() - t0 > 2.5) return;
         const i = s.cursor++; const p = s.bp.pieces[i]; if (p.ghost || p.mat === Mat.Foliage || this.state[s.base + i] !== ATT) continue;
         const m = MATS[p.mat]; s.bodies[i] = this.ph.body(this.shape(s.bp, i), [s.wx(p.c[0], p.c[2]), p.c[1], s.wz(p.c[0], p.c[2])], [0, qy, 0, qw], false, Layer.Struct, { friction: m.friction, restitution: m.restitution });
         this.stats.statics++; quota--;
@@ -121,6 +124,7 @@ export class Destruction {
   private detach(s: Structure, i: number) {
     const g = s.base + i; this.state[g] = DYN; const p = s.bp.pieces[i]; s.lostMass += p.mass; s.broken++;
     const b = s.bodies?.[i]; if (b) { this.ph.remove(b); s.bodies![i] = null; this.stats.statics--; }
+    if (!s.handle.batched) s.handle.damaged = true; // from now on faces between the pieces may show
     this.touch(s);
   }
   private hide(s: Structure, i: number) { const g = s.base + i, d = this.sr.data; this.state[g] = GONE; this.actorOf[g] = null; this.sr.set(g, d[g * 8], d[g * 8 + 1], d[g * 8 + 2], 0, 0, 0, 0, 1); }

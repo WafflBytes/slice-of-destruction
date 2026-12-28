@@ -6,7 +6,7 @@ import { Minimap, streetAt } from './minimap.ts';
 export interface HudOrder { id: number; customer: string; address: string; room: string; pizza: string; temp: number /*0..1*/; payout: number; distance: number; note: string }
 export interface HudState { mode: 'shift' | 'free'; speedKmh: number; gear: string; rpm: number /*0..1*/; damage: number /*0..1*/; cash: number; timeLeft: number; orders: HudOrder[]; active: number /*id or -1*/; propertyDamage: number; combo: number; comboLeft: number /*0..1*/; x: number; z: number; yaw: number; target: { x: number; z: number } | null; targetScreen: { x: number; y: number; behind: boolean; dist: number } | null /* px */; homes: number /* houses driven through this shift */; people: { x: number; z: number }[]; destroyed: { x: number; z: number; d: number /*0..1*/ }[]; prompt: string; boost: number /*0..1 fuel*/; boosting: boolean; aimLabel: string /* label on the pin and arrow; '' = the order's room */; lost: { x: number; z: number }[] /* dropped pizzas */ }
 export interface Summary { mode: 'shift' | 'free'; deliveries: { customer: string; address: string; pizza: string; base: number; tip: number; note: string }[]; cash: number; propertyDamage: number; homes: number; bestCombo: number; topSpeed: number; airTime: number; thrown: number; rank: string; breakdown: [string, number][] /* e.g. 'Load-bearing walls' x 41 */ }
-export interface Settings { quality: 0 | 1 | 2; master: number; music: number; sfx: number; shake: number }
+export interface Settings { quality: 0 | 1 | 2; /** chosen by hand; otherwise the game picks what suits the graphics card */ picked?: boolean; master: number; music: number; sfx: number; shake: number }
 export type UiSound = 'tick' | 'select' | 'ticket' | 'cash' | 'stamp' | 'fail' | 'whoosh' | 'countdown';
 type Screen = 'loading' | 'title' | 'play' | 'pause' | 'results';
 
@@ -15,7 +15,7 @@ const DEFAULTS: Settings = { quality: 2, master: 0.8, music: 0.5, sfx: 0.9, shak
 const MOTION = matchMedia('(prefers-reduced-motion: reduce)'), reduced = () => MOTION.matches;
 const num = (v: unknown, d: number) => typeof v === 'number' && isFinite(v) ? Math.min(1, Math.max(0, v)) : d;
 function loadSettings(): Settings {
-  try { const j = JSON.parse(localStorage.getItem(KEY) ?? '{}'); return { quality: [0, 1, 2].includes(j.quality) ? j.quality : DEFAULTS.quality, master: num(j.master, DEFAULTS.master), music: num(j.music, DEFAULTS.music), sfx: num(j.sfx, DEFAULTS.sfx), shake: num(j.shake, reduced() ? 0 : DEFAULTS.shake) }; } catch { return { ...DEFAULTS, shake: reduced() ? 0 : DEFAULTS.shake }; }
+  try { const j = JSON.parse(localStorage.getItem(KEY) ?? '{}'); const picked = j.picked === true && [0, 1, 2].includes(j.quality); return { picked, quality: picked ? j.quality : DEFAULTS.quality, master: num(j.master, DEFAULTS.master), music: num(j.music, DEFAULTS.music), sfx: num(j.sfx, DEFAULTS.sfx), shake: num(j.shake, reduced() ? 0 : DEFAULTS.shake) }; } catch { return { ...DEFAULTS, shake: reduced() ? 0 : DEFAULTS.shake }; }
 }
 
 /* ---------- tiny DOM helpers: nothing is written unless it changed ---------- */
@@ -172,7 +172,7 @@ export class Hud {
     } else {
       h('h2', 'wood', L, 'House settings'); const s = this.settings, F = h('div', 'form', L); const save = () => { try { localStorage.setItem(KEY, JSON.stringify(this.settings)); } catch { /* private mode: keep for this session */ } this.onSettings({ ...this.settings }); };
       const q = h('div', 'f', F); h('span', 'fl', q, 'Picture'); const g = h('div', 'radios', q); g.setAttribute('role', 'radiogroup'); g.setAttribute('aria-label', 'Picture quality');
-      ['Light', 'Good', 'The works'].forEach((n, i) => { const l = h('label', '', g), r = h('input', '', l) as unknown as HTMLInputElement; r.type = 'radio'; r.name = 'sod-q'; r.checked = s.quality === i; h('span', '', l, n); r.onchange = () => { s.quality = i as 0 | 1 | 2; this.onUi('tick'); save(); }; });
+      ['Light', 'Good', 'The works'].forEach((n, i) => { const l = h('label', '', g), r = h('input', '', l) as unknown as HTMLInputElement; r.type = 'radio'; r.name = 'sod-q'; r.checked = s.quality === i; h('span', '', l, n); r.onchange = () => { s.quality = i as 0 | 1 | 2; s.picked = true; this.onUi('tick'); save(); }; });
       const slide = (label: string, k: 'master' | 'music' | 'sfx' | 'shake') => { const f = h('label', 'f', F); h('span', 'fl', f, label); const r = h('input', '', f) as unknown as HTMLInputElement, v = h('span', 'fv mono', f); r.type = 'range'; r.min = '0'; r.max = '1'; r.step = '0.05'; r.value = String(s[k]); const show = () => { txt(v, `${Math.round(s[k] * 100)}`); r.style.setProperty('--v', String(s[k])); }; show(); r.oninput = () => { s[k] = +r.value; show(); save(); }; r.onchange = () => this.onUi('tick'); };
       slide('Volume', 'master'); slide('Radio', 'music'); slide('Crashes', 'sfx'); slide('Camera shake', 'shake');
     }

@@ -18,6 +18,10 @@ export interface CarModel {
   dent(p: V3, dir: V3, strength: number): void;
   damage: number;
   repair(): void;
+  /** Fewer triangles, for a car in the distance. */
+  far(on: boolean): void;
+  /** Shadows from the full mesh instead of a coarse one. */
+  crisp(on: boolean): void;
   setLights(head: boolean, brake: boolean, reverse: boolean): void;
   takeLoose(): { mesh: THREE.Object3D; half: V3; mass: number; name: string }[];
   /** Extra: car-space centres of windows and lamps that shattered since the last call (for glass chips). */

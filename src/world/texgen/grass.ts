@@ -76,6 +76,8 @@ export class Scatter {
     for (let c = 0; c < 3; c++) for (let i = 0; i < 8; i++) { const a = ring[i], b = ring[(i + 1) % 8]; for (const [x, z] of [[0, 0], b, a]) { lp.push(x, 0.55 * z * z + 0.12 * x * x, z); const nl = Math.hypot(-0.24 * x, 1, -1.1 * z); ln.push(-0.24 * x / nl, 1 / nl, -1.1 * z / nl); lu.push(c, 0); } }
     this.add('leaf', new Float32Array(lp), new Float32Array(ln), new Float32Array(lu), 64, 0.62, LITTER, false);
   }
+  /** Share of the blades and leaves that is drawn, 0..1. Takes effect at once. */
+  setAmount(k: number, far = true): void { this.group.children.forEach(o => { if (o.name === 'ground-far') o.visible = far; const g = (o as THREE.Mesh).geometry, n = g.getAttribute('position').count, per = o.name === 'ground-leaf' ? 24 : 3; g.setDrawRange(0, Math.max(1, Math.round(n / per * k)) * per); }); }
   private add(name: string, pos: Float32Array, nrm: Float32Array | null, uv: Float32Array | null, n: number, sp: number, body: string, blade: boolean) {
     const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nrm ?? new Float32Array(pos.length), 3)); if (uv) g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.instanceCount = n * n;
     const m = new THREE.MeshStandardMaterial({ roughness: blade ? 0.72 : 0.8, side: THREE.DoubleSide }); patch(m, this.u, n, sp, body, name + n, blade);

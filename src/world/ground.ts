@@ -22,7 +22,7 @@ export class Ground {
   readonly group = new THREE.Group(); readonly materials: THREE.Material[] = [];
   /** The ground in use: src/game/slabs.ts borrows its concrete and paints craters into it. */ static live: Ground | null = null;
   /** 0 = calm, 1 = light breeze (default), 2 = windy. */ wind = 1;
-  private marks: Marks; private scatter: Scatter; private lotData: Float32Array; private lotTex: THREE.DataTexture; private u: ScatterUniforms & Record<string, THREE.IUniform>; private fwd = new THREE.Vector3(); private last = new THREE.Vector3();
+  private marks: Marks; private scatter: Scatter; private lotData: Float32Array; private lotTex: THREE.DataTexture; private u: ScatterUniforms & Record<string, THREE.IUniform>; private horizon: Horizon; private kerbs: { mesh: THREE.Mesh; geo: THREE.BufferGeometry[] }[] = []; private fwd = new THREE.Vector3(); private last = new THREE.Vector3();
 
   constructor(private renderer: THREE.WebGLRenderer, opt: GroundOptions = {}) {
     const n = lots.length, R = new Rng(90210); this.lotData = new Float32Array(n * 2 * 4); const USE = { house: 0, pizzeria: 1, gas: 2, park: 3 };
@@ -32,9 +32,9 @@ export class Ground {
     this.u = { uLots: { value: this.lotTex }, uMacro: { value: noise.texture }, uMarks: { value: this.marks.marks.texture }, uStain: { value: this.marks.stains.texture }, uGA: { value: det.albedo }, uGN: { value: det.nrm }, uDecal: { value: decal() }, uCam: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector2(0, 1) }, uTime: { value: 0 }, uWind: { value: 1 } }; Ground.live = this;
 
     const g = new THREE.PlaneGeometry(BOUNDS.x * 2, BOUNDS.z * 2, 8, 8).rotateX(-Math.PI / 2), flat = this.lit('flat'), plane = new THREE.Mesh(g, flat); plane.name = 'ground'; plane.receiveShadow = true; plane.matrixAutoUpdate = false; this.group.add(plane);
-    const kerb = new THREE.Mesh(kerbGeometry(), this.lit('kerb')); kerb.name = 'kerbs'; kerb.receiveShadow = true; kerb.matrixAutoUpdate = false; this.group.add(kerb);
+    const km = this.lit('kerb'); for (const k of kerbGeometry()) { const kerb = new THREE.Mesh(k[0], km); this.kerbs.push({ mesh: kerb, geo: k }); kerb.name = 'kerbs'; kerb.receiveShadow = true; kerb.matrixAutoUpdate = false; this.group.add(kerb); }
     this.scatter = new Scatter(this.u, opt.grass ?? 1); if ((opt.grass ?? 1) > 0) this.group.add(this.scatter.group); this.materials.push(...this.scatter.materials);
-    const h = new Horizon(renderer, tex, this.lit('hill'), this.u.uTime, this.u.uWind); this.group.add(h.group); this.materials.push(...h.materials);
+    const h = this.horizon = new Horizon(renderer, tex, this.lit('hill'), this.u.uTime, this.u.uWind); this.group.add(h.group); this.materials.push(...h.materials);
   }
 
   /** The ground shader on a standard material. kerb: lifts the strip in the vertex shader. hill: farmland beyond the town. */
@@ -69,6 +69,8 @@ export class Ground {
   stain(x: number, z: number, r: number, kind: 'scorch' | 'dust' | 'water' | 'crater'): void { this.marks.stain(x, z, r, kind === 'scorch' ? 0 : kind === 'dust' ? 1 : kind === 'water' ? 2 : 3); }
   /** Textures of the paving, for things that must match it. */
   get detail(): Record<string, THREE.IUniform> { const { uGA, uGN, uMacro, uStain } = this.u; return { uGA, uGN, uMacro, uStain }; }
+  /** Picture quality: grass, kerb profile and the trees around the town. */
+  setQuality(q: 0 | 1 | 2): void { this.scatter.setAmount([0.35, 0.65, 1][q], q > 0); this.horizon.setThin(q === 0); for (const k of this.kerbs) k.mesh.geometry = k.geo[q ? 0 : 1]; }
   /** Forget all marks (new game). */
   clearMarks(): void { this.marks.clear(); }
   surfaceAt(x: number, z: number): 'asphalt' | 'concrete' | 'grass' { return surface(x, z, this.lotData); }
@@ -95,18 +97,21 @@ void hillSurface(){
 `;
 
 /** A thin strip along every road edge; the vertex shader gives it the kerb profile. aK = 1: free-standing kerb, y = distance across. */
-function kerbGeometry(): THREE.BufferGeometry {
-  const D = [0, 0.012, 0.026, 0.08, 0.13, 0.17, 0.25, 0.36, 0.5, 0.62, 0.76], P: number[] = [], K: number[] = [], I: number[] = [];
+/** Cut into stretches that share their vertices, so that the camera frustum can skip most of them. */
+function kerbGeometry(): THREE.BufferGeometry[][] {
+  const CUT = 60, FEW = [0, 2, 4, 6, 10], parts: number[][] = [], rough: number[][] = []; const D = [0, 0.012, 0.026, 0.08, 0.13, 0.17, 0.25, 0.36, 0.5, 0.62, 0.76], P: number[] = [], K: number[] = [];
   /** Closed rounded rectangle, walked so that `out` points away from the road. */
   const loop = (cx: number, cz: number, hw: number, hd: number, r: number, out: 1 | -1, free: boolean) => {
     const pts: [number, number, number, number][] = []; for (const [sx, sz, a0] of [[1, 1, 0], [-1, 1, Math.PI / 2], [-1, -1, Math.PI], [1, -1, Math.PI * 1.5]]) for (let i = 0; i <= 14; i++) { const a = a0 + i / 14 * Math.PI / 2; pts.push([cx + sx * (hw - r) + Math.cos(a) * r, cz + sz * (hd - r) + Math.sin(a) * r, Math.cos(a), Math.sin(a)]); }
     const full: typeof pts = []; pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]), n = l > 1 ? Math.ceil(l / 0.45) : 1; for (let k = 0; k < n; k++) { const t = k / n; full.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2], p[3]]); } });
     const b0 = P.length / 3, m = D.length, n = full.length; for (const [x, z, nx, nz] of full) for (const d of D) { P.push(x + nx * d * out, free ? d : 0, z + nz * d * out); K.push(free ? 1 : 0); }
-    for (let i = 0; i < n; i++) for (let j = 0; j + 1 < m; j++) { const a = b0 + i * m + j, b = b0 + ((i + 1) % n) * m + j; if (out > 0) I.push(a, b, a + 1, b, b + 1, a + 1); else I.push(a, a + 1, b, b, a + 1, b + 1); }
+    for (let i = 0; i < n; i++) { if (i % CUT === 0) { parts.push([]); rough.push([]); } for (const [I, J] of [[parts, D.map((_, j) => j)], [rough, FEW]]) for (let e = 0; e + 1 < J.length; e++) { const a = b0 + i * m, b = b0 + ((i + 1) % n) * m, p = J[e] as number, q = J[e + 1] as number, L = I[I.length - 1] as number[]; if (out > 0) L.push(a + p, b + p, a + q, b + p, b + q, a + q); else L.push(a + p, a + q, b + p, b + p, a + q, b + q); } }
   };
   const hw = BLOCK_W / 2 + CORRIDOR - HR, hd = BLOCK_D / 2 + CORRIDOR - HR; for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) loop(colX(c), rowZ(r), hw, hd, FILLET, -1, false); loop(0, 0, X1 + HR, Z1 + HR, OUT_R, 1, false);
   loop(PIZZERIA.x + PZ.isl[0], PIZZERIA.z + PZ.isl[1], PZ.isl[2], PZ.isl[3], 1.4, -1, true);
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(P.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3)); g.setAttribute('aK', new THREE.Float32BufferAttribute(K, 1)); g.setIndex(I); g.computeBoundingSphere(); g.boundingSphere!.radius += 1; void TOWN_D; void TOWN_W; return g;
+  const at = new THREE.Float32BufferAttribute(P, 3), up = new THREE.Float32BufferAttribute(P.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3), k = new THREE.Float32BufferAttribute(K, 1); void TOWN_D; void TOWN_W;
+  const make = (I: number[]) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', at); g.setAttribute('normal', up); g.setAttribute('aK', k); g.setIndex(I); const box = new THREE.Box3(), v = new THREE.Vector3(); for (const i of I) box.expandByPoint(v.fromBufferAttribute(at, i)); g.boundingSphere = box.getBoundingSphere(new THREE.Sphere()); g.boundingSphere.radius += 1; return g; };
+  return parts.map((I, i) => [make(I), make(rough[i])]);
 }
 
 /** Road lettering in front of the delivery bay; read from behind the car (up = direction of travel). */

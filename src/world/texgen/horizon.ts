@@ -7,6 +7,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { Tex } from '../../core/materials.ts';
 import { Rng } from '../../core/math.ts';
 import type { TexSet } from '../../core/structRender.ts';
+import { EDGE_CASTER_LAYER } from '../../fx/post/csm.ts';
 import { BOUNDS } from '../layout.ts';
 import { Quad, rawMat } from './bake.ts';
 
@@ -59,6 +60,12 @@ const hedgeChunk = (R: Rng) => { const g = cards(); for (let i = 0; i < 5; i++) 
 
 /** Early autumn: most trees green, some turning. Multiplies the leaf colour. */
 const TURN: [number, number, number][] = [[1, 1, 1], [1, 1, 1], [0.92, 0.96, 0.9], [1.12, 1.04, 0.82], [1.2, 1.02, 0.7], [1.75, 1.05, 0.5], [1.95, 0.8, 0.42], [2.0, 1.3, 0.45]];
+/** Two leaf cards out of five, half as large again; bark is kept. */
+const thin = (g: THREE.BufferGeometry): THREE.BufferGeometry => {
+  const r = g.clone(), P = r.getAttribute('position'), F = r.getAttribute('aInf'), I = Array.from(g.index!.array), out: number[] = []; let n = 0;
+  for (let t = 0; t < I.length; t += 6) { const b = I[t]; if (F.getX(b) > 33.5) { if (n++ % 5 >= 2) continue; let x = 0, y = 0, z = 0; for (let k = 0; k < 4; k++) { x += P.getX(b + k) / 4; y += P.getY(b + k) / 4; z += P.getZ(b + k) / 4; } for (let k = 0; k < 4; k++) P.setXYZ(b + k, x + (P.getX(b + k) - x) * 1.5, y + (P.getY(b + k) - y) * 1.5, z + (P.getZ(b + k) - z) * 1.5); } for (let k = 0; k < 6; k++) out.push(I[t + k]); }
+  r.setIndex(out); return r;
+};
 const LEAF_TINT = 'vec3 leafTint(float t){ return mix(vec3(.72,.80,.62), vec3(1.16,1.06,.74), t); }';
 
 export class Horizon {
@@ -68,6 +75,9 @@ export class Horizon {
     this.terrain(); const cellGeos = CELLS.map(c => { const g = cards(); c.make(g, R); return geo(g); }); const atlas = this.atlas(cellGeos); this.edge(R, cellGeos); this.far(R, atlas); this.farms(R);
   }
 
+  private near: { mesh: THREE.InstancedMesh; full: THREE.BufferGeometry }[] = []; private thinned = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
+  /** Trees and hedges at the edge of the town with fewer leaves. */
+  setThin(on: boolean): void { for (const { mesh, full } of this.near) { let g = this.thinned.get(full); if (!g) this.thinned.set(full, g = thin(full)); mesh.geometry = on ? g : full; } }
   private terrain() {
     const N = 288, rings = [0, 0.7, 1.5, 2.4, 3.4, 4.6, 6.5, 9, 13, 19, 27, 38, 54, 76, 105, 140, 185, 240, 305, 380, 470, 580, 710, 860, 1030, 1220], P: number[] = [], I: number[] = [], per: [number, number, number, number][] = []; const X = BOUNDS.x, Z = BOUNDS.z, tot = 4 * (X + Z);
     for (let i = 0; i < N; i++) { let t = i / N * tot; let x = 0, z = 0; if (t < 2 * X) { x = -X + t; z = -Z; } else if ((t -= 2 * X) < 2 * Z) { x = X; z = -Z + t; } else if ((t -= 2 * Z) < 2 * X) { x = X - t; z = Z; } else { t -= 2 * X; x = -X; z = Z - t; } const l = Math.hypot(x, z); per.push([x, z, x / l, z / l]); }
@@ -93,7 +103,7 @@ export class Horizon {
     // cut every side into sectors so that the camera frustum can skip most of them
     for (let side = 0; side < 4; side++) { const len = side % 2 ? 2 * Z : 2 * X; for (let c = 0; c < n; c++) {
       const a0 = -len / 2 + c * len / n, sec = len / n; const at = (t: number, e: number): [number, number] => side === 0 ? [t, -Z - e] : side === 1 ? [X + e, t] : side === 2 ? [t, Z + e] : [-X - e, t]; const yaw = side % 2 ? Math.PI / 2 : 0;
-      const put = (g: THREE.BufferGeometry, list: [number, number, number, number, number][], turn = false) => { if (!list.length) return; const im = new THREE.InstancedMesh(g, m, list.length); list.forEach(([x, z, y, ry, sc], i) => im.setMatrixAt(i, M.compose(T.set(x, y, z), q.setFromAxisAngle(Y, ry), S.set(sc, sc, sc)))); if (turn) list.forEach((_, i) => im.setColorAt(i, C.setRGB(...R.pick(TURN)))); im.computeBoundingSphere(); im.castShadow = im.receiveShadow = true; im.customDepthMaterial = d; im.matrixAutoUpdate = false; this.group.add(im); };
+      const put = (g: THREE.BufferGeometry, list: [number, number, number, number, number][], turn = false) => { if (!list.length) return; const im = new THREE.InstancedMesh(g, m, list.length); list.forEach(([x, z, y, ry, sc], i) => im.setMatrixAt(i, M.compose(T.set(x, y, z), q.setFromAxisAngle(Y, ry), S.set(sc, sc, sc)))); list.forEach((_, i) => im.setColorAt(i, turn ? C.setRGB(...R.pick(TURN)) : C.setRGB(1, 1, 1))); /* coloured or not, all of them share one shader */ im.computeBoundingSphere(); im.castShadow = im.receiveShadow = true; im.layers.enable(EDGE_CASTER_LAYER); im.customDepthMaterial = d; im.matrixAutoUpdate = false; this.near.push({ mesh: im, full: g }); this.group.add(im); };
       const count = Math.round(sec / 2.55); for (const v of [0, 1]) put(hg[v], Array.from({ length: count }, (_, i) => i).filter(i => i % 2 === v).map(i => { const t = a0 + (i + 0.5) * sec / count, e = 1.7 + R.range(-0.25, 0.25), [x, z] = at(t, e); return [x, z, hillY(x, z) - 0.15, yaw + (R.chance(0.5) ? Math.PI : 0) + R.range(-0.12, 0.12), R.range(0.88, 1.22)]; }));
       if (c === 0) { const sx = side === 0 || side === 3 ? -1 : 1, sz = side < 2 ? -1 : 1, yw = sx * sz > 0 ? Math.PI / 4 : -Math.PI / 4; // round off the corner
         put(hg[side % 2], [[0.9, 0.9, 1.15], [2.2, 0.2, 1.05], [0.2, 2.2, 1.05], [2.4, 2.4, 1.3]].map(([a, b, k]) => { const x = sx * (X + a), z = sz * (Z + b); return [x, z, hillY(x, z) - 0.15, yw + R.range(-0.1, 0.1), k]; })); }

@@ -4,7 +4,8 @@ import type { V3 } from '../core/math.ts';
 import { Buf, NOUV } from './parts/geo.ts';
 import { pizzaBox } from './parts/details.ts';
 import { carMaterial } from './parts/paint.ts';
-import { geometry } from './parts/rig.ts';
+import { coarse, geometry, reindex } from './parts/rig.ts';
+import { CASTER_LAYER } from '../fx/post/csm.ts';
 import { B, buildHuman, type Human, PARENT } from './parts/human.ts';
 import { drivePose, period, Pose, pose, type PersonState } from './parts/motion.ts';
 import { clamp, sstep } from './parts/surface.ts';
@@ -41,6 +42,8 @@ let boxGeo: THREE.BufferGeometry | null = null;
 /** 0.42 x 0.05 x 0.42 m, origin at its centre. */
 export function buildPizzaBox(): THREE.Object3D { if (!boxGeo) { const b = new Buf(); pizzaBox(b, new THREE.Matrix4()); boxGeo = geometry(b); } const m = new THREE.Mesh(boxGeo, carMaterial(0xffffff, 0)); m.castShadow = m.receiveShadow = true; m.name = 'pizzaBox'; return m; }
 
+/** Few triangles, for the shadow only. */
+const outlines = new WeakMap<THREE.BufferGeometry, THREE.BufferAttribute>(), outline = (g: THREE.BufferGeometry) => { let i = outlines.get(g); if (!i) outlines.set(g, i = coarse(g, 0.05)); return i; };
 const BLEND: Record<PersonState, number> = { idle: 0.32, walk: 0.24, run: 0.18, panic: 0.16, dive: 0.09, down: 0.28, getup: 0.14, wave: 0.26, angry: 0.24, celebrate: 0.2, sit: 0.4 };
 const _p = new THREE.Vector3(), _q = new THREE.Vector3();
 export class Person {
@@ -49,9 +52,13 @@ export class Person {
   constructor(seed: number, outfit?: string) {
     const h = this.h = buildHuman(seed, outfit); this.height = h.H; this.rnd = (Math.imul(seed + 11, 2654435761) >>> 0) / 4294967296; this.time = this.rnd * 40; this.phase = this.rnd; this.diveSide = this.rnd > 0.5 ? 1 : -1;
     for (let i = 0; i < B.Count; i++) { const b = new THREE.Bone(), p = PARENT[i]; const r = h.rest[i], q: V3 = p < 0 ? [0, 0, 0] : h.rest[p]; b.position.set(r[0] - q[0], r[1] - q[1], r[2] - q[2]); this.bones.push(b); if (p >= 0) this.bones[p].add(b); }
-    const m = material(); this.materials = [m]; this.mesh = new THREE.SkinnedMesh(h.geo, m); this.mesh.castShadow = this.mesh.receiveShadow = true; this.mesh.add(this.bones[0]); this.mesh.updateMatrixWorld(true); this.mesh.bind(new THREE.Skeleton(this.bones)); this.mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.95, 0), 2.2); this.group.add(this.mesh);
+    const m = material(); this.materials = [m]; this.mesh = new THREE.SkinnedMesh(h.geo, m); this.mesh.receiveShadow = true; this.mesh.add(this.bones[0]); this.mesh.updateMatrixWorld(true); this.mesh.bind(new THREE.Skeleton(this.bones)); this.mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.95, 0), 2.2); this.group.add(this.mesh);
+    const c = new THREE.SkinnedMesh(reindex(h.geo, outline(h.geo)), m); c.castShadow = true; c.layers.set(CASTER_LAYER); c.boundingSphere = this.mesh.boundingSphere; this.mesh.add(c); c.bind(this.mesh.skeleton, this.mesh.bindMatrix); this.shade = c;
     this.box = buildPizzaBox(); this.box.visible = false; this.group.add(this.box); this.materials.push((this.box as THREE.Mesh).material as THREE.Material); this.update(0, 0); 
   }
+  private shade: THREE.Mesh;
+  /** Shadow from the full mesh instead of a coarse one. */
+  crisp(on: boolean) { this.mesh.castShadow = on; this.shade.visible = !on; }
   get holding() { return this._holding; } set holding(v: boolean) { if (v === this._holding) return; this.snap(0.3); this._holding = v; this.box.visible = v; }
   private snap(d: number) { this.from.copy(this.cur); this.bt = 0; this.bd = d; }
   setState(s: PersonState) { if (s === this.state) return; this.snap(BLEND[s]); this.state = s; this.t = 0; }

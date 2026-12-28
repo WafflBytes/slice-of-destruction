@@ -21,6 +21,7 @@ const WRECKED = 0.35;
 const CELL = 0.4, BODY = 0.21;
 
 export class Residents {
+  /** People further away than this are not drawn, m. */ range = 95;
   readonly list: Resident[] = []; readonly group = new THREE.Group(); private R = new Rng(77); private clock = 0; private frame = 0;
   private watched: { h: Home; ref: number; t: number }[]; private jobs: { r: Resident; run: Generator<void, P2[] | null>; x: number; z: number; done: (w: P2[] | null) => void }[] = [];
   private boxes: { m: THREE.Object3D; vx: number; vy: number; vz: number; flying: boolean }[] = [];
@@ -150,7 +151,7 @@ export class Residents {
   update(dt: number, car: CarInfo, cam: THREE.Vector3) {
     this.clock += dt; this.frame++; this.watch(); this.think(); this.debris(car, cam); this.flyBoxes(dt); let slot = 0;
     for (const r of this.list) {
-      const dx = r.x - car.pos[0], dz = r.z - car.pos[2], d = Math.hypot(dx, dz); const vis = Math.hypot(r.x - cam.x, r.z - cam.z) < 95; r.person.group.visible = vis; slot++;
+      const dx = r.x - car.pos[0], dz = r.z - car.pos[2], d = Math.hypot(dx, dz); const vis = Math.hypot(r.x - cam.x, r.z - cam.z) < this.range; r.person.group.visible = vis; slot++;
       r.t -= dt; r.safe -= dt; r.wait -= dt; if (!vis && d > 60 && r.mode === 'calm' && !r.path && !r.way.length && this.settled(r)) continue; const sp = Math.hypot(car.vel[0], car.vel[2]); const grounded = Residents.up(r);
       if (vis && this.d.stats.actors && (d < 60 || r.rub || (r.home && r.home.st.destroyed > 0.02)) && (this.frame + slot * 3) % 12 === 0) r.rub = this.rubble(r.x, r.z); else if (!vis) r.rub = 0;
       const lx = dx * car.right[0] + dz * car.right[2], lz = dx * car.fwd[0] + dz * car.fwd[2]; const under = Math.abs(lx) < car.half[0] + 0.25 && Math.abs(lz) < car.half[2] + 0.25;
