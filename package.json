@@ -2,7 +2,7 @@
   "name": "slice-of-destruction",
   "description": "A pizza delivery game where the shortest route goes through somebody's living room.",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.1.1",
   "license": "MIT",
   "homepage": "https://wafflbytes.github.io/slice-of-destruction/",
   "repository": {
