@@ -40,6 +40,8 @@ vec4 envFogAt(vec3 v, float camY, float density) {
   float od = density * dist * exp(-max(camY, 0.0) / 55.0) * k; od *= 1.0 + dist * 0.0022;
   return vec4(envAtmos(vec3(d.x, max(d.y, 0.0), d.z)), 1.0 - exp(-od));
 }
+/** The bank of haze that hides the end of the view distance (m, 0 = none): 0 clear .. 1 nothing left to see. */
+float envWall(float dist, float view) { return view > 0.0 ? smoothstep(0.50 * view, 0.96 * view, dist) : 0.0; }
 #endif
 `;
 
@@ -109,5 +111,5 @@ export function installChunks() {
   C.fog_pars_vertex = `#ifdef USE_FOG\n varying float vFogDepth; varying vec4 vEnvFog;\n#endif`;
   C.fog_vertex = `#ifdef USE_FOG\n vFogDepth = - mvPosition.z; vEnvFog = vec4( mvPosition.xyz * mat3( viewMatrix ), - dot( viewMatrix[ 1 ].xyz, viewMatrix[ 3 ].xyz ) );\n#endif`;
   C.fog_pars_fragment = `#ifdef USE_FOG\n uniform vec3 fogColor; varying float vFogDepth; varying vec4 vEnvFog;\n #ifdef FOG_EXP2\n uniform float fogDensity;\n #else\n uniform float fogNear; uniform float fogFar;\n #endif\n${ATMOS}\n#endif`;
-  C.fog_fragment = `#ifdef USE_FOG\n #ifdef FOG_EXP2\n { vec4 ef = envFogAt( vEnvFog.xyz, vEnvFog.w, fogDensity ); gl_FragColor.rgb = mix( min( gl_FragColor.rgb, vec3( 40.0 ) ), ef.rgb, ef.a ); }\n #else\n gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, smoothstep( fogNear, fogFar, vFogDepth ) );\n #endif\n#endif`;
+  C.fog_fragment = `#ifdef USE_FOG\n #ifdef FOG_EXP2\n { vec4 ef = envFogAt( vEnvFog.xyz, vEnvFog.w, fogDensity ); ef.a = mix( ef.a, 1.0, envWall( length( vEnvFog.xyz ), fogColor.r ) ); gl_FragColor.rgb = mix( min( gl_FragColor.rgb, vec3( 40.0 ) ), ef.rgb, ef.a ); }\n #else\n gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, smoothstep( fogNear, fogFar, vFogDepth ) );\n #endif\n#endif`;
 }

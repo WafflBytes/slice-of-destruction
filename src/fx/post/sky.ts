@@ -62,10 +62,10 @@ void main() {
 
 const DOME_V = /* glsl */`varying vec3 vDir; void main() { vDir = position; vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0); gl_Position = p.xyww; }`;
 const DOME_F = /* glsl */`${ATMOS}${PANO}${NOISE}
-uniform sampler2D tCloud; varying vec3 vDir;
+uniform sampler2D tCloud; uniform float uView; varying vec3 vDir;
 void main() {
   vec3 d = normalize(vDir), c = envAtmos(vec3(d.x, max(d.y, 0.0), d.z)); vec4 k = vec4(0.0);
-  if (d.y > 0.0) { k = textureLod(tCloud, panoUv(d), 0.0); c = c * (1.0 - k.a) + k.rgb; }
+  if (d.y > 0.0) { k = textureLod(tCloud, panoUv(d), 0.0); if (uView > 0.0) k *= smoothstep(0.05, 0.17, d.y); /* what sinks into the haze has clear sky behind it */ c = c * (1.0 - k.a) + k.rgb; }
   float mu = dot(d, ENV_SUN);
   #ifdef ENVMAP
     c = mix(vec3(dot(c, vec3(0.25, 0.55, 0.20))), c, 0.74) * 1.18;
@@ -83,7 +83,7 @@ void main() {
 }`;
 
 export class Sky {
-  readonly dome: THREE.Mesh; readonly env: THREE.Texture; private cloud: THREE.WebGLRenderTarget; private envRt: THREE.WebGLRenderTarget;
+  readonly dome: THREE.Mesh; readonly env: THREE.Texture; /** View distance, m, 0 = none. */ readonly view = { value: 0 }; private cloud: THREE.WebGLRenderTarget; private envRt: THREE.WebGLRenderTarget;
   constructor(r: THREE.WebGLRenderer, quad: Quad, quality: number) {
     const W = quality ? 4096 : 2048, H = W / 4; const c = this.cloud = target(W, H); c.texture.wrapS = THREE.RepeatWrapping;
     // Drawn in vertical strips so that no single draw call can stall a slow GPU.
@@ -92,7 +92,7 @@ export class Sky {
     c.scissorTest = true;
     for (let i = 0; i < strips; i++) { c.scissor.set(Math.floor(i * W / strips), 0, Math.ceil(W / strips), H); m.uniforms.uRange.value.set(i / strips, (i + 1) / strips); quad.draw(m, c); r.getContext().flush(); }
     c.scissorTest = false; m.dispose(); nt.dispose(); r.autoClear = ac;
-    const mat = (envmap: boolean) => new THREE.ShaderMaterial({ vertexShader: DOME_V, fragmentShader: DOME_F, uniforms: { tCloud: { value: c.texture } }, defines: envmap ? { ENVMAP: 1 } : {}, side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false });
+    const mat = (envmap: boolean) => new THREE.ShaderMaterial({ vertexShader: DOME_V, fragmentShader: DOME_F, uniforms: { tCloud: { value: c.texture }, uView: this.view }, defines: envmap ? { ENVMAP: 1 } : {}, side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false });
     const geo = new THREE.IcosahedronGeometry(1, 3); const make = (e: boolean) => { const d = new THREE.Mesh(geo, mat(e)); d.frustumCulled = false; d.matrixAutoUpdate = false; return d; };
     const es = new THREE.Scene(), ed = make(true); es.add(ed); const g = new THREE.PMREMGenerator(r); this.envRt = g.fromScene(es, 0, 0.1, 10); this.env = this.envRt.texture; g.dispose(); (ed.material as THREE.Material).dispose();
     this.dome = make(false); this.dome.name = 'sky'; this.dome.renderOrder = 1000; r.setRenderTarget(old);

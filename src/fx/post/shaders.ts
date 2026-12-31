@@ -79,7 +79,7 @@ void main() {
 
 /** Scene x ambient occlusion + sunlit air + soft particles, each upsampled from half resolution without bleeding over edges. */
 export const COMBINE = /* glsl */`${COMMON}${ATMOS}
-uniform sampler2D tScene, tDepth, tAo, tSoft; uniform vec2 uNF, uTan, uFull; uniform float uSoft; uniform mat4 uCam; uniform vec4 uFocus; // car in view space, w = strength
+uniform sampler2D tScene, tDepth, tAo, tSoft; uniform vec2 uNF, uTan, uFull; uniform float uSoft, uView; uniform mat4 uCam; uniform vec4 uFocus; // car in view space, w = strength
 /** Scene pixel; w = 1. Broken ones (NaN, infinity) count for nothing. */
 vec4 px(ivec2 p, out float al) { vec4 t = texelFetch(tScene, clamp(p, ivec2(0), ivec2(uFull) - 1), 0); bool ok = t.r + t.g + t.b < 1e5; al = ok ? min(t.a, 1.0) : 1.0; return ok ? vec4(clamp(t.rgb, 0.0, 60.0), 1.0) : vec4(0.0); }
 void main() {
@@ -95,8 +95,8 @@ void main() {
     a = mix(a4 / 16.0, a, rim); s = mix(s4 / 16.0, s, rim); }
   // Direct sunlight is not ambient: bright surfaces are occluded less.
   float ao = a.r, L = luma(col); ao = mix(ao, 1.0, 0.55 * smoothstep(0.35, 1.5, L)); vec3 alb = clamp(col / max(L, 1e-3) * 0.30, 0.0, 0.6);
-  vec3 m = max(vec3(ao), ((ao * (2.0404 * alb - 0.3324) + (-4.7951 * alb + 0.6417)) * ao + (2.7552 * alb + 0.6903)) * ao); float seen = exp(-z * 0.006); col *= mix(vec3(1.0), m, seen);
-  vec3 vr = vec3((vec2(c) + 0.5) / uFull * 2.0 * uTan - uTan, -1.0), ray = normalize(mat3(uCam) * vr); float mu = dot(ray, ENV_SUN);
+  vec3 m = max(vec3(ao), ((ao * (2.0404 * alb - 0.3324) + (-4.7951 * alb + 0.6417)) * ao + (2.7552 * alb + 0.6903)) * ao); vec3 vr = vec3((vec2(c) + 0.5) / uFull * 2.0 * uTan - uTan, -1.0); float seen = exp(-z * 0.006) * (1.0 - envWall(z * length(vr), uView)); col *= mix(vec3(1.0), m, seen);
+  vec3 ray = normalize(mat3(uCam) * vr); float mu = dot(ray, ENV_SUN);
   float ph = 0.51 * 0.079577 / pow(1.49 - 1.4 * mu, 1.5) + 0.02; col += ENV_SUNCOL * (${SUN_POWER.toFixed(2)} * ph) * a.g;
   // The player must never lose the car: around it the puffs together may only cover so much, however many are stacked. What lies behind the car keeps all its dust.
   if (uFocus.w > 0.0 && s.a > 0.0) { float off = length(uFocus.xyz - vr * dot(uFocus.xyz, vr) / dot(vr, vr)); float k = (1.0 - smoothstep(1.3, 3.6, off)) * (1.0 - smoothstep(2.0, 5.0, z + uFocus.z)) * uFocus.w; s *= min(1.0, mix(1.0, FOCUS_MAX, k) / max(s.a, 1e-3)); }

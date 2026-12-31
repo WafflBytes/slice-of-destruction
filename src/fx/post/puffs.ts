@@ -29,7 +29,7 @@ export function puffAtlas(r: THREE.WebGLRenderer, m: THREE.Material): THREE.WebG
 }
 
 const V = /* glsl */`precision highp float;
-uniform mat4 projectionMatrix, viewMatrix; uniform vec3 cameraPosition; uniform float uFog; uniform vec4 uFocus;
+uniform mat4 projectionMatrix, viewMatrix; uniform vec3 cameraPosition; uniform float uFog, uView; uniform vec4 uFocus;
 in vec3 position; in vec4 iA, iB, iC, iD; // pos+radius | rgb+alpha | rotation, atlas cell, erosion, heat | sky visibility, soft size
 out vec2 vQ; out vec2 vT; flat out vec4 vCol; flat out vec4 vC; flat out vec4 vD; flat out vec2 vRot; out vec3 vView; flat out float vR; flat out vec4 vFog;
 ${ATMOS}
@@ -40,7 +40,7 @@ void main() {
   float near = smoothstep(0.15, 1.0, (-c.z - 0.25) / (R * 0.9 + 0.3)); // Thin out what hangs between the camera and the car so the player can always see where he is going.
   if (uFocus.w > 0.0 && iC.w <= 0.0) { float t = clamp(dot(c.xyz, uFocus.xyz) / dot(uFocus.xyz, uFocus.xyz), 0.0, 1.0), off = length(c.xyz - uFocus.xyz * t) - R * 0.6; near *= mix(1.0, mix(1.0, 0.30, uFocus.w), smoothstep(2.6, 0.6, off) * smoothstep(1.0, 0.82, t)); }
   vCol = vec4(iB.rgb, iB.a * near); vC = iC; vD = iD; vR = R; vView = vec3(c.xy + p, c.z);
-  vFog = envFogAt(iA.xyz - cameraPosition, cameraPosition.y, uFog); gl_Position = near <= 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * vec4(vView, 1.0);
+  vFog = envFogAt(iA.xyz - cameraPosition, cameraPosition.y, uFog); vFog.a = mix(vFog.a, 1.0, envWall(distance(iA.xyz, cameraPosition), uView)); gl_Position = near <= 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * vec4(vView, 1.0);
 }`;
 const F = /* glsl */`precision highp float; precision highp sampler2D; precision highp sampler2DShadow;
 uniform sampler2D tPuff, tZ; uniform sampler2DShadow uSh0, uSh1, uSh2; uniform mat4 uM0, uM1, uM2, uCam; uniform vec3 uSunV, uUpV; uniform float uTime;
@@ -68,7 +68,7 @@ void main() {
 export function puffMesh(cap: number, atlas: THREE.Texture, pipe: Pipeline, fog: number) {
   const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
   const data = new Float32Array(cap * 16), ib = new THREE.InstancedInterleavedBuffer(data, 16); ib.setUsage(THREE.DynamicDrawUsage); ['iA', 'iB', 'iC', 'iD'].forEach((n, i) => g.setAttribute(n, new THREE.InterleavedBufferAttribute(ib, 4, i * 4))); g.instanceCount = 0;
-  const s = pipe.shared, uniforms = { tPuff: { value: atlas }, tZ: s.tZ, uSh0: s.uSh0, uSh1: s.uSh1, uSh2: s.uSh2, uM0: s.uM0, uM1: s.uM1, uM2: s.uM2, uCam: s.uCam, uSunV: { value: new THREE.Vector3() }, uUpV: { value: new THREE.Vector3() }, uFog: { value: fog }, uFocus: { value: new THREE.Vector4() }, uTime: { value: 0 } };
+  const s = pipe.shared, uniforms = { tPuff: { value: atlas }, tZ: s.tZ, uSh0: s.uSh0, uSh1: s.uSh1, uSh2: s.uSh2, uM0: s.uM0, uM1: s.uM1, uM2: s.uM2, uCam: s.uCam, uSunV: { value: new THREE.Vector3() }, uUpV: { value: new THREE.Vector3() }, uFog: { value: fog }, uView: s.uView, uFocus: { value: new THREE.Vector4() }, uTime: { value: 0 } };
   const m = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: V, fragmentShader: F, uniforms, transparent: true, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendEquation: THREE.AddEquation, premultipliedAlpha: true });
   const mesh = new THREE.Mesh(g, m); mesh.frustumCulled = false; mesh.visible = false; return { mesh, data, ib, uniforms, geo: g };
 }

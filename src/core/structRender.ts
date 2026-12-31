@@ -216,12 +216,12 @@ export class StructRenderer {
   }
   /** Picks the small props to draw, for the camera and for each shadow cascade. Call when both are final for this frame. */
   cull(cam: THREE.PerspectiveCamera, csm: Cascades): void {
-    const D = DETAIL[csm.quality], fresh = D !== this.detail, F = this.frustum.setFromProjectionMatrix(this.pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)), S = this.ball, e = cam.matrixWorld.elements, see: number[] = [], away: number[] = []; this.detail = D;
+    const D = DETAIL[csm.quality], fresh = D !== this.detail, F = this.frustum.setFromProjectionMatrix(this.pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)), S = this.ball, e = cam.matrixWorld.elements, V = csm.view || Infinity, see: number[] = [], away: number[] = []; this.detail = D;
     for (const [bp, b] of this.batches) {
       if (fresh) { const cut = this.cutsOf(bp); b.cast.geos.forEach((g, i) => range(g, cut[i < GLASS ? i : cut.length - 1], D.prop < 100 ? 3 : 0)); }
       const at = b.at, C = this.ids; see.length = away.length = C[0].length = C[1].length = C[2].length = 0;
       for (let i = 0; i < b.n; i++) {
-        const x = at[i * 3], z = at[i * 3 + 1], r = at[i * 3 + 2]; S.center.set(x, 0, z); S.radius = r; const d = Math.hypot(x - e[12], z - e[14]); if (r > D.size * d && F.intersectsSphere(S)) (d - r > D.prop ? away : see).push(i);
+        const x = at[i * 3], z = at[i * 3 + 1], r = at[i * 3 + 2]; S.center.set(x, 0, z); S.radius = r; const d = Math.hypot(x - e[12], z - e[14]); if (r > D.size * d && d - r < V && F.intersectsSphere(S)) (d - r > D.prop ? away : see).push(i);
         for (let k = 0; k < 3; k++) if (r >= D.cast[k] && csm.covers(k, x, 0, z, r)) { C[k].push(i); break; }
       }
       for (const [l, ids] of [[b.main, see], [b.far, away]] as const) { this.fill(b, l, ids, 0); for (const g of l.geos) g.instanceCount = ids.length; for (const m of l.meshes) m.visible = ids.length > 0; }

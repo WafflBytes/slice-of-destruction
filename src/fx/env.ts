@@ -12,6 +12,8 @@ import { Quad } from './post/quad.ts';
 import { Sky } from './post/sky.ts';
 
 export type Quality = 0 | 1 | 2;
+/** How far one can see at each picture quality, m: about a block and a half, about two blocks, everything. Haze thickens from half way and nothing is drawn behind it. */
+const VIEW = [120, 160, 0];
 
 export class Environment {
   readonly sunDir = SUN_DIR.clone(); readonly sunColor = SUN_COLOR.clone();
@@ -78,7 +80,12 @@ export class Environment {
   /** CSS pixels. Sets the renderer size and the camera aspect too; the pixel ratio of the renderer is respected. */
   resize(w: number, h: number): void { this.renderer.setSize(w, h); this.camera.aspect = w / Math.max(1, h); this.camera.updateProjectionMatrix(); }
   /** Does nothing when the quality is already set. */
-  setQuality(q: Quality): void { this.shadows.setQuality(q); this.pipeline.setQuality(q); }
+  setQuality(q: Quality): void {
+    const v = this.view = VIEW[q]; this.shadows.setQuality(q, v); this.pipeline.setQuality(q); this.pipeline.shared.uView.value = this.sky.view.value = v;
+    (this.scene.fog as THREE.FogExp2).color.setRGB(v, 0, 0); // the sky gives the fog its colour, so this is free to carry the distance
+    this.camera.far = v ? v + 2 : 1600; this.camera.updateProjectionMatrix();
+  }
+  /** View distance, m; 0 = everything is drawn. */ view = 0;
   /** 0..1 punch for impacts; decays by itself. */
   kick(v: number): void { this.punch = Math.min(1, Math.max(this.punch, v)); }
   /** After a hard camera cut: redraw all shadow cascades and jump to the right exposure. */

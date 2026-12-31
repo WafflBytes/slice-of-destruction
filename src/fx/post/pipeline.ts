@@ -22,7 +22,7 @@ export class Pipeline {
   /** Objects drawn at full resolution on top; they must test against tDepth themselves. */
   readonly sharp = new THREE.Scene();
   /** Uniforms shared with particle materials. */
-  readonly shared = { tZ: u<THREE.Texture | null>(null), tDepth: u<THREE.Texture | null>(null), uNF: u(new THREE.Vector2()), uFull: u(new THREE.Vector2()), uHalf: u(new THREE.Vector2()), uTan: u(new THREE.Vector2()), uCam: u(new THREE.Matrix4()),
+  readonly shared = { tZ: u<THREE.Texture | null>(null), tDepth: u<THREE.Texture | null>(null), uNF: u(new THREE.Vector2()), uView: u(0), uFull: u(new THREE.Vector2()), uHalf: u(new THREE.Vector2()), uTan: u(new THREE.Vector2()), uCam: u(new THREE.Matrix4()),
     uSh0: u<THREE.Texture | null>(null), uSh1: u<THREE.Texture | null>(null), uSh2: u<THREE.Texture | null>(null), uM0: u(new THREE.Matrix4()), uM1: u(new THREE.Matrix4()), uM2: u(new THREE.Matrix4()) };
   readonly timer: GpuTimer;
   /** Car in view space, w = 0..1: how strictly the dust in front of it is limited. */ readonly focus = new THREE.Vector4();
@@ -38,7 +38,7 @@ export class Pipeline {
     this.mZ = pass(HALF_Z, { tDepth: s.tDepth, uNF: s.uNF });
     this.mBlur = pass(BLUR, { tSrc: u(null), uDir: u(new THREE.Vector2()) });
     this.mSoft = pass(SOFT_BLUR, { tSrc: u(null), tAo: u(null) });
-    this.mCombine = pass(COMBINE, { tScene: u(null), tAo: u(null), tSoft: u(null), tDepth: s.tDepth, uNF: s.uNF, uTan: s.uTan, uFull: s.uFull, uCam: s.uCam, uSoft: u(0), uFocus: u(this.focus) }, { FOCUS_MAX: '0.45' });
+    this.mCombine = pass(COMBINE, { tScene: u(null), tAo: u(null), tSoft: u(null), tDepth: s.tDepth, uNF: s.uNF, uView: s.uView, uTan: s.uTan, uFull: s.uFull, uCam: s.uCam, uSoft: u(0), uFocus: u(this.focus) }, { FOCUS_MAX: '0.45' });
     this.mDownK = pass(DOWN, { tSrc: u(null), uThr: u(0), uPx: u(new THREE.Vector2()) }, { KARIS: 1 }); this.mDown = pass(DOWN, { tSrc: u(null), uThr: u(0), uPx: u(new THREE.Vector2()) }, { KARIS: 0 });
     this.mUp = pass(UP, { tSrc: u(null), tLow: u(null), uPx: u(new THREE.Vector2()), uMix: u(1) });
     this.mExp = pass(EXPOSE, { tSrc: u(null), tOld: u(null), uDt: u(0), uReset: u(1) });
