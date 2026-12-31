@@ -1,6 +1,6 @@
 /**
  * Tyre marks and stains are painted into two town-sized maps that the ground shader reads, so they cost the same whether
- * there is one mark or ten thousand and can never z-fight. marks: R8, 4 cm per texel. stains: RGBA8 (scorch, dust, water, crater), 25 cm.
+ * there is one mark or ten thousand and can never z-fight. marks: R8, 4 cm per texel (8 cm below top quality). stains: RGBA8 (scorch, dust, water, crater), 25 cm.
  */
 import * as THREE from 'three';
 import { BOUNDS } from '../layout.ts';
@@ -11,7 +11,7 @@ const MAXQ = 1024, cam = new THREE.Camera();
 const target = (w: number, h: number, format: THREE.PixelFormat) => { const t = new THREE.WebGLRenderTarget(w, h, { depthBuffer: false, format, type: THREE.UnsignedByteType, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true, anisotropy: 4 }); t.texture.mipmapsAutoUpdate = false; return t; };
 
 export class Marks {
-  readonly marks: THREE.WebGLRenderTarget; readonly stains: THREE.WebGLRenderTarget;
+  marks: THREE.WebGLRenderTarget; readonly stains: THREE.WebGLRenderTarget;
   private geo = new THREE.BufferGeometry(); private pos = new Float32Array(MAXQ * 4 * 2); private dat = new Float32Array(MAXQ * 4 * 2); private n = 0; private scene = new THREE.Scene(); private mesh: THREE.Mesh;
   private wheels = new Map<number, { x: number; z: number; px: number; pz: number; s: number; w: number }>();
   private sGeo = new THREE.BufferGeometry(); private sPos = new Float32Array(64 * 6 * 2); private sDat = new Float32Array(64 * 6 * 4); private sn = 0; private sScene = new THREE.Scene(); private sMesh: THREE.Mesh;
@@ -44,10 +44,18 @@ export class Marks {
   stain(x: number, z: number, r: number, kind: number) {
     if (this.sn >= 64) this.flush(); const o = this.sn++ * 6, seed = (x * 12.9 + z * 78.2) % 6.28; const R = r * 1.25; [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]].forEach(([a, b], i) => { this.sPos.set([x + a * R, z + b * R], (o + i) * 2); this.sDat.set([a * 1.25, b * 1.25, kind, seed], (o + i) * 4); });
   }
+  /** The full map takes a weak card long to repaint, so it is only used at top quality. Marks made so far are lost when it changes. True if it did. */
+  setFine(on: boolean): boolean {
+    const W = Math.min(on ? 8192 : 4096, this.r.capabilities.maxTextureSize); if (W === this.marks.width) return false;
+    this.marks.dispose(); this.marks = target(W, Math.round(W * MAP_Z / MAP_X), THREE.RedFormat); this.fresh(this.marks); return true;
+  }
+  private fresh(...maps: THREE.WebGLRenderTarget[]) {
+    const r = this.r, rt = r.getRenderTarget(), cc = new THREE.Color(), ca = r.getClearAlpha(); r.getClearColor(cc); r.setClearColor(0, 0); for (const t of maps) { r.setRenderTarget(t); r.clear(true, false, false); } r.setClearColor(cc, ca); r.setRenderTarget(rt);
+  }
   /** Draws what was queued. Call once per frame before the main render. */
   flush(dt = 0) {
-    this.stale += dt; const r = this.r; if (!this.n && !this.sn && !this.first) return; const rt = r.getRenderTarget(), ac = r.autoClear, cc = new THREE.Color(), ca = r.getClearAlpha(); r.getClearColor(cc); r.autoClear = false;
-    if (this.first) { this.first = false; r.setClearColor(0, 0); for (const t of [this.marks, this.stains]) { r.setRenderTarget(t); r.clear(true, false, false); } r.setClearColor(cc, ca); }
+    this.stale += dt; const r = this.r; if (!this.n && !this.sn && !this.first) return; const rt = r.getRenderTarget(), ac = r.autoClear; r.autoClear = false;
+    if (this.first) { this.first = false; this.fresh(this.marks, this.stains); }
     if (this.n) {
       this.geo.setDrawRange(0, this.n * 6); for (const [k, m] of [['position', 2], ['aD', 2]] as const) { const a = this.geo.getAttribute(k) as THREE.BufferAttribute; a.clearUpdateRanges(); a.addUpdateRange(0, this.n * 4 * m); a.needsUpdate = true; }
       // Mips only matter for marks seen from afar: refresh them a few times per second.

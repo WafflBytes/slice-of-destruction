@@ -27,9 +27,10 @@ import { type Home, type PropTag, Town } from './town.ts';
 
 /** Rendering resolution relative to what the picture quality asks for: goes down step by step while the graphics card cannot keep up. */
 const SCALES = [1, 0.85, 0.72, 0.6];
-/** A sensible first picture quality: graphics built into the processor get the light one. */
+/** A sensible first picture quality: graphics built into the processor and the smallest separate cards get the light one. */
 function guessQuality(r: THREE.WebGLRenderer): Quality {
   const gl = r.getContext(), x = gl.getExtension('WEBGL_debug_renderer_info'), n = String(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  if (/quadro ([km]\d|p[3-6]\d\d\b)|\bnvs\b|\bmx ?[1-3]\d\d\b|\bgt ?\d{3,4}m?\b/i.test(n)) return 0;
   if (/nvidia|geforce|quadro|radeon (rx|pro)|\barc\b/i.test(n)) return /quadro|\bmx ?\d|gt ?\d{3}\b|gtx ?[4-9]\d\d\b/i.test(n) ? 1 : 2;
   return /intel|radeon|adreno|mali|swiftshader|basic render|llvmpipe/i.test(n) ? 0 : 2;
 }
@@ -81,10 +82,19 @@ export class Game {
     this.cars.onCrunch = (x, y, z, k) => { this.wrecked = this.simTime; this.audio.impact('metal', x, y, z, 3 + k * 5, 300 + k * 900); this.fx.sparks(x, y, z, 0, 1.5, 0, 4 + Math.round(k * 10)); this.shake(0.06 + k * 0.1); };
     for (let i = 0; i < 4; i++) { const l = new THREE.PointLight(0xffc98a, 0, 9, 1.6); l.position.set(0, -50, 0); this.lamps.push(l); this.scene.add(l); } this.buildMarker();
     const mats = new Set<THREE.Material>([...this.sr.materials, ...this.town.slabs.materials, ...this.ground.materials, ...this.model.materials, ...this.armour.materials]); for (const c of this.cars.list) for (const m of c.model.materials) mats.add(m); for (const p of this.res.list) for (const m of p.person.materials) mats.add(m); this.env.register([...mats]);
-    await tick(0.93, 'Sharpening shadows'); this.wire(); this.applySettings(); this.camPos.set(sp.x - 16, 7, sp.z + 14); this.resetCamera(); this.res.update(0.016, this.carInfo(), this.camera.position); this.d.frame(1); this.sr.flush(); this.env.focusOn = false; this.fx.attach(this.env); this.env.beforeRender = () => this.sr.cull(this.camera, this.env.shadows); this.env.update(0.016, new THREE.Vector3(...this.car.pos)); await this.env.compile(); this.env.render(0.016); await tick(1, 'Order up');
+    await tick(0.93, 'Sharpening shadows'); this.wire(); this.applySettings(); this.camPos.set(sp.x - 16, 7, sp.z + 14); this.resetCamera(); this.res.update(0.016, this.carInfo(), this.camera.position); this.d.frame(1); this.sr.flush(); this.env.focusOn = false; this.fx.attach(this.env); this.env.beforeRender = () => this.sr.cull(this.camera, this.env.shadows); this.env.update(0.016, new THREE.Vector3(...this.car.pos)); await this.env.compile(); this.rehearse(); this.audio.prepare(); this.env.render(0.016); await tick(1, 'Order up');
     this.last = performance.now(); this.renderer.setAnimationLoop(() => this.frame()); this.hud.screen('title');
   }
 
+  /** Draws the whole town, chips, dust, sparks and tyre marks once behind the loading screen: the driver finishes a shader when it is first used, which would stop the game at the first crash. */
+  private rehearse() {
+    const p = this.camera.position, d = this.camera.getWorldDirection(new THREE.Vector3()), x = p.x + d.x * 6, y = p.y + d.y * 6, z = p.z + d.z * 6, c = this.car.pos;
+    this.fx.chips('splinter', x, y, z, 0, 0, 0, 4, 1); this.fx.dust(x, y, z, 0, 0, 0, 1, 1, 0.7, 0.7, 0.7); this.fx.sparks(x, y, z, 0, 0, 0, 4); for (let i = 0; i < 3; i++) this.ground.skid(999, c[0] + i, c[2], 1, 0, 0.2, 1); this.ground.skidEnd(999); this.ground.stain(c[0], c[2], 1, 'dust');
+    this.fx.update(0.016, this.camera, this.env); this.ground.update(1, p); /* 1 s: long enough for the smaller copies of the map to be made too */ this.env.cut();
+    // Once around with nothing culled: every house, car and tree is on the graphics card before the player gets to it.
+    const all: THREE.Object3D[] = []; this.scene.traverse(o => { if (o.frustumCulled && (o as THREE.Mesh).isMesh) { o.frustumCulled = false; all.push(o); } }); const hidden = this.cars.list.map(v => v.model.group).filter(g => !g.visible); for (const g of hidden) g.visible = true;
+    this.env.render(0.016); for (const o of all) o.frustumCulled = true; for (const g of hidden) g.visible = false; this.fx.clear(); this.fx.update(0.016, this.camera, this.env); this.ground.clearMarks(); this.env.cut();
+  }
   private wire() {
     addEventListener('resize', () => { this.renderer.setSize(innerWidth, innerHeight, false); this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix(); this.env.resize(innerWidth, innerHeight); });
     const h = this.hud; h.onStart = m => this.started ? this.reload(m) : this.start(m); h.onClockOut = () => this.finish(); h.onUi = k => { if (k !== 'countdown') this.audio.ui(k); }; h.onResume = () => this.pause(false); h.onRestart = () => this.reload(this.mode); h.onQuit = () => this.reload(null); h.onSettings = () => this.applySettings();
@@ -92,18 +102,26 @@ export class Game {
     // Esc gives the mouse pointer back without the page ever seeing the key.
     document.addEventListener('pointerlockchange', () => { if (!this.input.locked && this.tank && this.playing && !this.paused) this.pause(true); }); this.canvas.addEventListener('mousedown', () => { if (this.tank && this.playing && !this.paused) this.input.lock(); }); addEventListener('pointerdown', () => this.audio.resume(), { once: false }); addEventListener('keydown', () => this.audio.resume());
   }
+  /** Even the lowest resolution was too much: 30 steady frames per second instead of an uneven number, with more pixels again. It also lets the graphics card of a laptop cool, which would otherwise slow itself down further and further. */
+  private half = false; private raised = false; private halfT = 0; /** s until the full rate is tried again, doubled every time */ private halfFor = 45;
   private scale = 0; private pace = 1 / 60; private paceT = 0; private best = 0;
-  private resolution() { this.renderer.setPixelRatio(Math.min(devicePixelRatio, [0.75, 1, 1.5][this.quality]) * SCALES[this.scale]); this.env.resize(innerWidth, innerHeight); }
+  private resolution() { this.renderer.setPixelRatio(Math.min(devicePixelRatio, [0.75, 1, 1.5][this.quality])); this.env.resize(innerWidth, innerHeight); }
   /** Trades resolution for speed. dt = real time since the last frame, cpu = seconds of it spent in script: fewer pixels do not help a slow processor. */
   private govern(dt: number, cpu: number) {
     if (this.quality === 2 && this.hud.settings.picked) return; // asked for by hand: the full picture, whatever it costs
-    if (dt > 0.09 || document.hidden) dt = Math.min(dt, 0.09); this.pace += (dt - this.pace) * 0.04; this.paceT += dt; if (this.paceT < 2.5) return;
-    if (this.pace > 1 / 42 && cpu < this.pace * 0.6 && this.scale < SCALES.length - 1) { this.scale++; this.best = this.scale; } // too slow: remember that the step above was too much
+    if (dt > 0.09 || document.hidden) dt = Math.min(dt, 0.09); this.pace += (dt - this.pace) * 0.04; this.paceT += dt; this.halfT += dt; if (this.paceT < 2.5) return;
+    if (this.half) {
+      if (this.pace > 1 / 26 && cpu < this.pace * 0.6 && this.scale < SCALES.length - 1) { this.scale++; if (this.raised) this.best = this.scale; }
+      else if (this.pace < 1 / 28 && this.scale > this.best && this.paceT > 10) { this.scale--; this.raised = true; } // cool again: sharper
+      else if (this.halfT > this.halfFor && this.pace < 1 / 28) { this.half = false; this.halfFor *= 2; this.scale = this.best = this.quality ? SCALES.length - 1 : 1; } // has the card cooled down, or whatever kept it busy ended?
+      else return;
+    } else if (this.pace > 1 / 42 && cpu < this.pace * 0.6 && this.scale >= (this.quality ? SCALES.length - 1 : 1)) { this.half = true; this.raised = false; this.halfT = 0; this.scale = this.best = 1; } // a weak card at light quality is most likely too hot: every second at full load makes it worse
+    else if (this.pace > 1 / 42 && cpu < this.pace * 0.6 && this.scale < SCALES.length - 1) { this.scale = Math.min(SCALES.length - 1, this.scale + (this.pace > 1 / 28 ? 2 : 1)); this.best = this.scale; } // too slow: remember that the step above was too much
     else if (this.pace < 1 / 57 && this.scale > this.best && this.paceT > 12) this.scale--; else return;
-    this.paceT = 0; this.pace = 1 / 50; this.resolution();
+    this.paceT = 0; this.pace = this.half ? 1 / 30 : 1 / 50; this.env.scale = SCALES[this.scale];
   }
   private applySettings() {
-    const s = this.hud.settings; if (s.quality !== this.quality) { this.quality = s.quality; this.scale = this.best = 0; this.paceT = 0; this.pace = 1 / 60; this.env.setQuality(s.quality); this.resolution(); this.ground.setQuality(s.quality); this.res.range = [55, 80, 95][s.quality]; this.cars.range = [130, 200, 260][s.quality]; this.cars.sharp = [16, 32, Infinity][s.quality]; for (const o of [this.model, this.armour, ...this.cars.list.map(c => c.model), ...this.res.list.map(r => r.person)]) o.crisp(s.quality === 2); }
+    const s = this.hud.settings; if (s.quality !== this.quality) { this.quality = s.quality; this.scale = this.best = 0; this.half = false; this.halfFor = 45; this.env.scale = 1; this.paceT = 0; this.pace = 1 / 60; this.env.setQuality(s.quality); this.resolution(); this.ground.setQuality(s.quality); this.res.range = [55, 80, 95][s.quality]; this.cars.range = [130, 200, 260][s.quality]; this.cars.sharp = [16, 32, Infinity][s.quality]; for (const o of [this.model, this.armour, ...this.cars.list.map(c => c.model), ...this.res.list.map(r => r.person)]) o.crisp(s.quality === 2); }
     this.audio.setVolumes(s.master, s.music, s.sfx); }
   /** A fresh town is a fresh page: every brick has to go back where it was. */
   private reload(m: Mode | null) { try { if (m) sessionStorage.setItem('sod-autostart', m); else sessionStorage.removeItem('sod-autostart'); } catch { /* private mode */ } location.reload(); }
@@ -284,7 +302,7 @@ export class Game {
   }
 
   frame() {
-    const now = performance.now(); let dt = Math.min(0.1, (now - this.last) / 1000); this.last = now; if (dt <= 0) dt = 0.001; this.renderer.info.reset(); const inp = this.input;
+    const now = performance.now(); if (this.half && this.playing && !this.paused && now - this.last < 29) return; let dt = Math.min(0.1, (now - this.last) / 1000); this.last = now; if (dt <= 0) dt = 0.001; this.renderer.info.reset(); const inp = this.input;
     const raw = inp.poll(); if (this.playing) { if (inp.hit('Escape', 'KeyP')) this.pause(!this.paused); }
     if (this.paused) { inp.sync(); this.env.update(0, this.body.position); this.env.render(0); return; }
     this.advance(dt, this.playing ? raw : { throttle: 0, brake: 0, steer: 0, handbrake: !this.playing, boost: false, slow: false, horn: false }); if (this.playing) {
@@ -302,7 +320,7 @@ export class Game {
   private rdt = 0; private alpha = 1;
   /** Advance the world by dt seconds of real time. */
   advance(dt: number, inp: DriveInput & { slow?: boolean }) {
-    const ts = inp.slow ? 0.22 : 1; this.slowT = lerp(this.slowT || 1, ts, 1 - Math.exp(-dt * 12)); this.audio.setTimeScale(this.slowT); const sdt = this.rdt = dt * this.slowT; this.acc += sdt; let n = 0; const t0 = performance.now(); let cut = false; while (this.acc >= FIXED_DT && n < 4) { this.step(inp); this.acc -= FIXED_DT; n++; if (n < 4 && this.acc >= FIXED_DT && performance.now() - t0 > 10) { cut = true; break; } } if (n === 4 || cut) { cut ||= this.acc >= FIXED_DT; this.acc = Math.min(this.acc, FIXED_DT * 0.99); } if (n) this.perf.phys = this.perf.phys * 0.95 + (performance.now() - t0) / n * 0.05; this.alpha = clamp(this.acc / FIXED_DT, 0, 1); /* a slow machine gets slow motion, and its clock slows down with it */ this.rules(cut ? n * FIXED_DT : sdt); this.braking0 = inp.brake > 0; this.braking = inp.brake > 0 && this.car.speed > 0.5 || inp.handbrake; this.throttle = Math.max(inp.throttle, this.car.speed < 0.5 ? inp.brake : 0);
+    const ts = inp.slow ? 0.22 : 1; this.slowT = lerp(this.slowT || 1, ts, 1 - Math.exp(-dt * 12)); this.audio.setTimeScale(this.slowT); const sdt = this.rdt = dt * this.slowT; this.acc += sdt; let n = 0; const t0 = performance.now(); let cut = false; while (this.acc >= FIXED_DT && n < 4) { this.step(inp); this.acc -= FIXED_DT; n++; if (n < 4 && this.acc >= FIXED_DT && performance.now() - t0 > (this.half ? 20 : 10)) { cut = true; break; } } if (n === 4 || cut) { cut ||= this.acc >= FIXED_DT; this.acc = Math.min(this.acc, FIXED_DT * 0.99); } if (n) this.perf.phys = this.perf.phys * 0.95 + (performance.now() - t0) / n * 0.05; this.alpha = clamp(this.acc / FIXED_DT, 0, 1); /* a slow machine gets slow motion, and its clock slows down with it */ this.rules(cut ? n * FIXED_DT : sdt); this.braking0 = inp.brake > 0; this.braking = inp.brake > 0 && this.car.speed > 0.5 || inp.handbrake; this.throttle = Math.max(inp.throttle, this.car.speed < 0.5 ? inp.brake : 0);
   }
   private braking0 = false; private braking = false; private throttle = 0; private lit = '';
   draw(dt: number) {

@@ -33,6 +33,8 @@ export class Ground {
 
     const g = new THREE.PlaneGeometry(BOUNDS.x * 2, BOUNDS.z * 2, 8, 8).rotateX(-Math.PI / 2), flat = this.lit('flat'), plane = new THREE.Mesh(g, flat); plane.name = 'ground'; plane.receiveShadow = true; plane.matrixAutoUpdate = false; this.group.add(plane);
     const km = this.lit('kerb'); for (const k of kerbGeometry()) { const kerb = new THREE.Mesh(k[0], km); this.kerbs.push({ mesh: kerb, geo: k }); kerb.name = 'kerbs'; kerb.receiveShadow = true; kerb.matrixAutoUpdate = false; this.group.add(kerb); }
+    // The most expensive surface of all goes last, so that nothing is worked out for ground behind houses, cars and grass.
+    plane.renderOrder = 900; for (const k of this.kerbs) k.mesh.renderOrder = 890;
     this.scatter = new Scatter(this.u, opt.grass ?? 1); if ((opt.grass ?? 1) > 0) this.group.add(this.scatter.group); this.materials.push(...this.scatter.materials);
     const h = this.horizon = new Horizon(renderer, tex, this.lit('hill'), this.u.uTime, this.u.uWind); this.group.add(h.group); this.materials.push(...h.materials);
   }
@@ -70,7 +72,7 @@ export class Ground {
   /** Textures of the paving, for things that must match it. */
   get detail(): Record<string, THREE.IUniform> { const { uGA, uGN, uMacro, uStain } = this.u; return { uGA, uGN, uMacro, uStain }; }
   /** Picture quality: grass, kerb profile and the trees around the town. */
-  setQuality(q: 0 | 1 | 2): void { this.scatter.setAmount([0.35, 0.65, 1][q], q > 0); this.horizon.setThin(q === 0); for (const k of this.kerbs) k.mesh.geometry = k.geo[q ? 0 : 1]; }
+  setQuality(q: 0 | 1 | 2): void { if (this.marks.setFine(q === 2)) this.u.uMarks.value = this.marks.marks.texture; this.scatter.setAmount([0.35, 0.65, 1][q], q > 0); this.horizon.setThin(q === 0); for (const k of this.kerbs) k.mesh.geometry = k.geo[q ? 0 : 1]; }
   /** Forget all marks (new game). */
   clearMarks(): void { this.marks.clear(); }
   surfaceAt(x: number, z: number): 'asphalt' | 'concrete' | 'grass' { return surface(x, z, this.lotData); }

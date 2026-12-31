@@ -85,7 +85,7 @@ export class Horizon {
     for (const [cx, cz] of [[X, Z], [-X, Z], [X, -Z], [-X, -Z]]) { let b = 0, bd = 1e9; per.forEach((q, i) => { const d = Math.hypot(q[0] - cx, q[1] - cz); if (d < bd) { bd = d; b = i; } }); const l = Math.hypot(cx, cz); per[b] = [cx, cz, cx / l, cz / l]; }
     for (const e of rings) for (const [x, z, dx, dz] of per) { const k = e / Math.max(Math.abs(dx) * (Math.abs(x) >= X - 0.01 ? 1 : 0), Math.abs(dz) * (Math.abs(z) >= Z - 0.01 ? 1 : 0), 0.3), px = x + dx * k, pz = z + dz * k; P.push(px, e === 0 ? 0 : hillY(px, pz), pz); }
     for (let j = 0; j + 1 < rings.length; j++) for (let i = 0; i < N; i++) { const a = j * N + i, b = j * N + (i + 1) % N, c = a + N, d = b + N; I.push(a, b, c, b, d, c); }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex(I); g.computeVertexNormals(); const m = new THREE.Mesh(g, this.terrainMat); m.name = 'terrain'; m.receiveShadow = true; m.matrixAutoUpdate = false; m.frustumCulled = false; this.group.add(m);
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex(I); g.computeVertexNormals(); const m = new THREE.Mesh(g, this.terrainMat); m.name = 'terrain'; m.renderOrder = 910; m.receiveShadow = true; m.matrixAutoUpdate = false; m.frustumCulled = false; this.group.add(m);
   }
 
   /** Leaf cards sampled from the town's own foliage layers. */

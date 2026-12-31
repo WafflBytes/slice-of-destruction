@@ -20,6 +20,7 @@ export class Environment {
   /** Extra airborne dust around the camera 0..1 (set by Particles): makes light shafts visible. */ dustiness = 0;
   /** What the camera looks at (the car): puffs in between are thinned out. */ readonly focus = new THREE.Vector3();
   /** false: nothing is thinned out (hood and title cameras). */ focusOn = true;
+  /** Share of the canvas resolution the picture is rendered at; the last pass scales it up. Changing the canvas itself would stop the game for a moment. */ scale = 1;
   /** Runs once the camera and the shadow cascades of this frame are final: the place to cull. */ beforeRender: () => void = () => { };
   readonly pipeline: Pipeline; readonly shadows: Cascades;
   private punch = 0; private quad: Quad; private sky: Sky; private size = new THREE.Vector2(); private haze = 0; private tmp = new THREE.Vector3(); private done = new WeakSet<THREE.Material>(); private atlas: THREE.Material | null = null;
@@ -52,7 +53,7 @@ export class Environment {
   get puffPass(): THREE.Material { return this.atlas ??= atlasPass(); }
   dropPuffPass(): void { this.atlas?.dispose(); this.atlas = null; }
   /** Compiles everything the first frames need. Call after setQuality() and Particles.attach(), before the first render(). */
-  async compile(): Promise<void> { this.camera.updateMatrixWorld(); this.renderer.getDrawingBufferSize(this.size); this.pipeline.prepare(this.size.x, this.size.y); await this.pipeline.compile(this.scene, this.camera); }
+  async compile(): Promise<void> { this.camera.updateMatrixWorld(); this.measure(); this.pipeline.prepare(this.size.x, this.size.y); await this.pipeline.compile(this.scene, this.camera); }
 
   /** Middle of the car in view space; w = how much of the dust around it is thinned out, 0 when the camera is on top of it, far away or focusOn is false. */
   focusView(out: THREE.Vector4): THREE.Vector4 {
@@ -67,12 +68,13 @@ export class Environment {
   }
 
   render(dt: number): void {
-    const p = this.pipeline; this.renderer.getDrawingBufferSize(this.size); p.speed = THREE.MathUtils.clamp(this.speed, 0, 1); p.kick = this.punch; p.exposure = this.exposure; p.dust = 0.030 * this.haze; this.focusView(p.focus);
+    const p = this.pipeline; this.measure(); p.speed = THREE.MathUtils.clamp(this.speed, 0, 1); p.kick = this.punch; p.exposure = this.exposure; p.dust = 0.030 * this.haze; this.focusView(p.focus);
     if (this.shadows.stale) this.shadows.update(this.camera, this.focus); // quality changed while paused
     this.beforeRender();
     p.render(this.scene, this.camera, dt, this.size);
   }
 
+  private measure(): void { this.renderer.getDrawingBufferSize(this.size); if (this.scale < 1) this.size.multiplyScalar(this.scale).round(); }
   /** CSS pixels. Sets the renderer size and the camera aspect too; the pixel ratio of the renderer is respected. */
   resize(w: number, h: number): void { this.renderer.setSize(w, h); this.camera.aspect = w / Math.max(1, h); this.camera.updateProjectionMatrix(); }
   /** Does nothing when the quality is already set. */

@@ -45,10 +45,16 @@ export class GameAudio {
   get buildMs(): number { return this.b.ms; }
   get activeVoices(): number { return this.voices.length; }
 
+  /** Builds the graph while the game is loading, silent until resume(): it takes a quarter of a second, too long for the first moment of play. */
+  prepare(): void {
+    const C = globalThis.AudioContext; if (this.live || !C) return;
+    try { this.live = new C({ latencyHint: 'interactive' }); void this.live.suspend().catch(() => { }); this.build(this.live); } catch (e) { console.warn('[audio] unavailable', e); this.live = null; }
+  }
+  private wired = false;
   resume(): void {
-    if (!this.live) {
-      const C = globalThis.AudioContext; if (!C) return; try { this.live = new C({ latencyHint: 'interactive' }); this.build(this.live); } catch (e) { console.warn('[audio] unavailable', e); this.live = null; return; }
-      document.addEventListener('visibilitychange', () => { const c = this.live; if (c) void (document.hidden ? c.suspend() : c.resume()).catch(() => { }); });
+    this.prepare(); if (!this.live) return;
+    if (!this.wired) {
+      this.wired = true; document.addEventListener('visibilitychange', () => { const c = this.live; if (c) void (document.hidden ? c.suspend() : c.resume()).catch(() => { }); });
     }
     if (this.live.state !== 'running' && !document.hidden) void this.live.resume().catch(() => { });
   }
